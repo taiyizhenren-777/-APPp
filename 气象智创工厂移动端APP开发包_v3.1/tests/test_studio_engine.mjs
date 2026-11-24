@@ -80,3 +80,4 @@ if (process.argv[2]) {
   }));
 }
 console.log("通过两天雷达数据、精确层、阈值比较、连续事件、方向、静风和缺测回归。");
+import "./test_studio_formula.mjs";

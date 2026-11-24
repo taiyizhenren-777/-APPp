@@ -54,21 +54,53 @@ function measure(readings) {
   return a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) / (high.height - low.height) : null;
 }
 
-export function analyze(bundle, spec) {
+// Compile an arithmetic expression once for the whole profile. Variable references
+// determine which measured winds are required at each time, including high-only formulas.
+function compileFormula(expression) {
+  const variables = new Set();
+  const operations = {
+    "+": (a, b) => a + b, "-": (a, b) => a - b, "*": (a, b) => a * b,
+    "/": (a, b) => a / b, neg: a => -a, abs: a => Math.abs(a),
+    sqrt: a => Math.sqrt(a), hypot: (a, b) => Math.hypot(a, b),
+    min: (a, b) => Math.min(a, b), max: (a, b) => Math.max(a, b),
+  };
+  function visit(node) {
+    if (Number.isFinite(node)) return () => node;
+    if (["low", "high", "dz"].includes(node)) {
+      variables.add(node);
+      return values => values[node];
+    }
+    if (!Array.isArray(node) || !Object.hasOwn(operations, node[0])) {
+      throw new Error("指标公式含有无法计算的项。");
+    }
+    const operation = operations[node[0]];
+    if (node.length !== operation.length + 1) throw new Error("指标公式的运算参数数量不符。");
+    const args = node.slice(1).map(visit);
+    return values => operation(...args.map(arg => arg(values)));
+  }
+  const evaluate = visit(expression);
+  return { variables: [...variables], evaluate };
+}
+
+export function analyze(bundle, spec, generatedMetric) {
   if (!Array.isArray(bundle?.times) || !Array.isArray(bundle.heights) || !Array.isArray(bundle.metrics?.wind)) {
     throw new Error("请选择带有时间、高度和风速矩阵的 DBS 廓线 JSON。");
   }
-  if (!["vector_shear", "wind_speed"].includes(spec.metric)) throw new Error("未知的分析指标。");
-  const paired = spec.metric === "vector_shear";
+  if (!["vector_shear", "wind_speed", "formula"].includes(spec.metric)) throw new Error("未知的分析指标。");
+  const formula = spec.metric === "formula" ? compileFormula(spec.expression) : null;
+  const paired = spec.metric === "vector_shear" || (formula && spec.upper_m != null);
   const lower = numeric(spec.lower_m);
   const upper = numeric(spec.upper_m);
   const threshold = numeric(spec.threshold);
   const minimum = Number(spec.min_samples ?? 1);
   if (lower === null || (paired && (upper === null || upper <= lower))) {
-    throw new Error("请设置实际高度，矢量切变的上层须高于下层。");
+    throw new Error("请选择实际高度。双层指标的上层须高于下层。");
   }
-  if (threshold === null || threshold < 0 || !Number.isInteger(minimum) || minimum < 1) {
-    throw new Error("阈值须为非负数，连续采样点数须为正整数。");
+  if (!paired && (formula?.variables.includes("high") || formula?.variables.includes("dz"))) {
+    throw new Error("该公式使用上层或层间距，请选择上层高度。");
+  }
+  if (threshold === null || (!formula && threshold < 0) || !Number.isInteger(minimum) || minimum < 1) {
+    throw new Error("请检查指标阈值，连续采样点数须为正整数。");
   }
   const start = spec.start_time || "00:00";
   const end = spec.end_time || "23:59";
@@ -102,9 +134,18 @@ export function analyze(bundle, spec) {
     const readings = columns.map((column, i) => observation(
       bundle.metrics.wind[index], bundle.metrics.dir?.[index], column, targets[i],
     ));
-    const value = eligible ? measure(readings) : null;
+    let value = null;
+    if (eligible && formula) {
+      const values = { low: readings[0].wind, high: readings[1]?.wind ?? null, dz: paired ? upper - lower : null };
+      if (!missingHeights.length && formula.variables.every(name => values[name] !== null)) {
+        const calculated = generatedMetric ? generatedMetric(values.low, values.high, values.dz) : formula.evaluate(values);
+        if (Number.isFinite(calculated)) value = calculated;
+      }
+    } else if (eligible) {
+      value = measure(readings);
+    }
     const hit = value !== null && value >= threshold;
-    const scalarGradient = eligible && paired && readings.every(item => item.wind !== null)
+    const scalarGradient = eligible && spec.metric === "vector_shear" && readings.every(item => item.wind !== null)
       ? Math.abs(readings[1].wind - readings[0].wind) / (upper - lower) : null;
     const contiguous = stepSeconds > 0 && stamps[index] - stamps[index - 1] === stepSeconds * 1000;
     samples.push({ index, time, timestampMs: stamps[index], value, scalarGradient, eligible, hit, readings, contiguous });
@@ -135,7 +176,7 @@ export function analyze(bundle, spec) {
 
   return {
     samples, events, validCount, hitCount, missingCount, peak, peakIndex, missingHeights, stepSeconds,
-    unit: paired ? "s⁻¹" : "m/s",
+    unit: formula ? spec.formula_unit : paired ? "s⁻¹" : "m/s",
   };
 }
 
@@ -174,6 +215,6 @@ export function verifyPhysics() {
 
 // Include copyable JavaScript in exported apps without depending on a bundler or network imports.
 export function engineSource() {
-  return [numeric, observation, timestamp, timeOfDay, sampleInterval, vector, measure, analyze, verifyPhysics]
+  return [numeric, observation, timestamp, timeOfDay, sampleInterval, vector, measure, compileFormula, analyze, verifyPhysics]
     .map(fn => fn.toString()).join("\n\n");
 }
