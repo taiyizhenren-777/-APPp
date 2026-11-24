@@ -113,6 +113,7 @@ export default {
               (data.dataset ? ` · 当前数据集：${data.dataset.name}` : " · 还没有选择数据集"),
           }),
         ]),
+        el("a", { class: "btn primary", href: "#/studio", text: "进入应用工坊" }),
       ]);
     }
 

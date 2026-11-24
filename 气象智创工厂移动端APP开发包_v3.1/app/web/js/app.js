@@ -40,7 +40,7 @@ function buildBottomNav() {
   bar.id = "bottomNav";
   bar.className = "bottom-nav";
   const icons = {
-    "/home": "⌂", "/plan": "✓", "/cockpit": "◉", "/bizapp": "⚑",
+    "/studio": "◇", "/home": "⌂", "/plan": "✓", "/cockpit": "◉", "/bizapp": "⚑",
     "/docs": "⌑", "/search": "⌕", "/net": "↯", "/datasets": "▤", "/generate": "✦", "/components": "▦",
     "/workflow": "⇄", "/preview": "▷", "/logs": "≡", "/settings": "⚙",
   };
@@ -247,7 +247,7 @@ async function startApp(user) {
   }
 
   if (!location.hash) {
-    history.replaceState(null, "", "#/home");
+    history.replaceState(null, "", "#/studio");
   }
   window.addEventListener("hashchange", () => {
     render();

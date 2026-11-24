@@ -106,7 +106,7 @@ export function showAuth(onSuccess) {
     el("div", { class: "auth-card" }, [
       el("div", { class: "auth-logo", text: "气" }),
       el("h1", { class: "auth-title", text: "气象工作台" }),
-      el("p", { class: "auth-sub", text: "Radar-grade weather workspace" }),
+      el("p", { class: "auth-sub", text: "用测风雷达观测生成、验证并导出气象应用" }),
       el("div", { class: "auth-tabs" }, [loginTab, registerTab]),
       el("div", { class: "auth-fields" }, [username, password, code]),
       error,

@@ -21,15 +21,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
 APP_DIR = os.path.join(PROJECT, "app")
 DEFAULT_OUT = os.path.join(APP_DIR, "seed")
-DEFAULT_SRC = (
-    r"C:\Users\太白金星\Desktop\气象智创工坊_V6_完整交付包_已修复"
-    r"\气象智创工坊_V6_完整交付包\01_Standalone_App"
-    r"\Meteorological_AI_Studio_Agent_Canvas_App.html"
+V6 = os.path.join(os.path.dirname(PROJECT), "气象智创工坊_V6_交付包", "气象智创工坊_V6_完整交付包")
+DEFAULT_SRC = os.path.join(
+    V6, "01_Standalone_App", "Meteorological_AI_Studio_Agent_Canvas_App.html"
 )
-SYNTHETIC_DIR = (
-    r"C:\Users\太白金星\Desktop\气象智创工坊_V6_完整交付包_已修复"
-    r"\气象智创工坊_V6_完整交付包\02_Synthetic_Datasets"
-)
+SYNTHETIC_DIR = os.path.join(V6, "02_Synthetic_Datasets")
 
 DISPLAY = {
     "2026-09-02": "实测 · 强风切变过程 2026-09-02",
@@ -258,7 +254,7 @@ def main() -> int:
     manifest = {
         "schema": 1,
         "extracted_at": datetime.now().isoformat(timespec="seconds"),
-        "source_html": args.src,
+        "source_html": os.path.basename(args.src),
         "source_sha256": sha256_of(args.src),
         "datasets": entries,
         "demo_csv": demo_csv,

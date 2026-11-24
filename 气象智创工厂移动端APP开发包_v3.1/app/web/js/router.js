@@ -5,9 +5,9 @@ let activeCleanup = null;
 let renderToken = 0;
 
 export function parseLocation() {
-  const raw = (location.hash || "#/home").slice(1);
+  const raw = (location.hash || "#/studio").slice(1);
   const [pathPart, queryPart = ""] = raw.split("?");
-  const path = pathPart || "/home";
+  const path = pathPart || "/studio";
   const params = {};
   new URLSearchParams(queryPart).forEach((value, key) => {
     params[key] = value;
