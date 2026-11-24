@@ -1,0 +1,17 @@
+# 气象工作台 v3.1 — 微信云托管部署配置
+# 文档: https://developers.weixin.qq.com/miniprogram/dev/wxcloudrun/src/remote/config.html
+
+name: weather-studio
+runtime: python3.12
+instances: 1
+memory_mb: 512
+timeout: 30
+
+env:
+  PYTHONUNBUFFERED: '1'
+  DATABASE_URL: ''
+  COOKIE_SECURE: '1'
+  APP_PORT: '8080'
+
+build:
+  dockerfile: ../Dockerfile

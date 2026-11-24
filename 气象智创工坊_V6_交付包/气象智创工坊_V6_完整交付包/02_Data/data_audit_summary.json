@@ -1,0 +1,252 @@
+{
+  "dbsCount": 2,
+  "ppiCount": 156,
+  "embeddedPpiCount": 6,
+  "onDemandMicroservicePpiCount": 150,
+  "totalRealCsvCount": 158,
+  "totalPpiRaysAllFiles": 13104,
+  "embeddedPpiRays": 504,
+  "ppiRayCountPerFile": 84,
+  "ppiGateCountPerFile": 229,
+  "ppiFirstGateM": 300,
+  "ppiLastGateM": 34500,
+  "ppiStepGateM": 150,
+  "ppiAzimuthRangeDeg": [
+    0.0,
+    358.0
+  ],
+  "dbsRowCount": 144,
+  "dbsColCount": 2650,
+  "dbsHeightLevels": 294,
+  "dbsFirstHeightM": 127,
+  "dbsLastHeightM": 4292,
+  "dbsCellsPerMetric": 42336,
+  "dbsTotalCells9Metrics": 381024,
+  "missingPolicy": "Only 999, <=-999, NaN, and empty string are treated as missing (encoded as 999); exact 0.0 is preserved as valid.",
+  "unitNotes": {
+    "DataObtainRate": "Raw CSV column is 0~1 fraction; multiplied by 100 in UI to display [0, 100]%.",
+    "MeanSNR(dB)": "Raw CSV values reach 4034~26549 (linear engineering amplitude); raw values preserved without unverified dB conversion.",
+    "SpectralWidth": "README states m/s while series-api-contract.md states MHz; raw values preserved and dual-labeled.",
+    "PPI_Coverage": "App embeds 6 representative PPI scans (1 per elevation angle, 84x229); remaining 150 PPI files are served on demand by radar_server.py microservice."
+  },
+  "dbsStats": [
+    {
+      "file": "avewind/CDL_3D10K_lidarWind_DBS5_PitchAngle71.38_Resolution015_StartIndex009_Ave10min_20260901 000000.csv",
+      "date": "2026-09-01",
+      "rows": 144,
+      "cols": 2650,
+      "startTime": "2026-09-01 00:00:00",
+      "endTime": "2026-09-01 23:50:00",
+      "heightLevels": 294,
+      "firstHeight": "127m",
+      "lastHeight": "4292m",
+      "cellsPerMetric": 42336,
+      "totalCells9Metrics": 381024,
+      "validCells": 178911,
+      "missingCells": 202113,
+      "zeroCells": 26807,
+      "rawZeroCells": 26807,
+      "combinedMissingRatePct": 53.04,
+      "windSpeedMissingRatePct": 69.2,
+      "metrics": {
+        "WindSpeed": {
+          "valid": 13041,
+          "missing": 29295,
+          "zero": 0,
+          "rawZero": 0
+        },
+        "WindDirection": {
+          "valid": 13041,
+          "missing": 29295,
+          "zero": 0,
+          "rawZero": 0
+        },
+        "MeanSNR(dB)": {
+          "valid": 42336,
+          "missing": 0,
+          "zero": 0,
+          "rawZero": 0
+        },
+        "DataObtainRate": {
+          "valid": 42336,
+          "missing": 0,
+          "zero": 26343,
+          "rawZero": 26343
+        },
+        "StdDev": {
+          "valid": 15993,
+          "missing": 26343,
+          "zero": 228,
+          "rawZero": 228
+        },
+        "Max WindSpeed": {
+          "valid": 13041,
+          "missing": 29295,
+          "zero": 0,
+          "rawZero": 0
+        },
+        "Min WindSpeed": {
+          "valid": 13041,
+          "missing": 29295,
+          "zero": 0,
+          "rawZero": 0
+        },
+        "ZWind": {
+          "valid": 13041,
+          "missing": 29295,
+          "zero": 236,
+          "rawZero": 236
+        },
+        "ZWind StdDev": {
+          "valid": 13041,
+          "missing": 29295,
+          "zero": 0,
+          "rawZero": 0
+        }
+      }
+    },
+    {
+      "file": "avewind/CDL_3D10K_lidarWind_DBS5_PitchAngle71.38_Resolution015_StartIndex009_Ave10min_20260902 000002.csv",
+      "date": "2026-09-02",
+      "rows": 144,
+      "cols": 2650,
+      "startTime": "2026-09-02 00:00:00",
+      "endTime": "2026-09-02 23:50:00",
+      "heightLevels": 294,
+      "firstHeight": "127m",
+      "lastHeight": "4292m",
+      "cellsPerMetric": 42336,
+      "totalCells9Metrics": 381024,
+      "validCells": 194007,
+      "missingCells": 187017,
+      "zeroCells": 24090,
+      "rawZeroCells": 24090,
+      "combinedMissingRatePct": 49.08,
+      "windSpeedMissingRatePct": 64.31,
+      "metrics": {
+        "WindSpeed": {
+          "valid": 15109,
+          "missing": 27227,
+          "zero": 0,
+          "rawZero": 0
+        },
+        "WindDirection": {
+          "valid": 15109,
+          "missing": 27227,
+          "zero": 2,
+          "rawZero": 2
+        },
+        "MeanSNR(dB)": {
+          "valid": 42336,
+          "missing": 0,
+          "zero": 0,
+          "rawZero": 0
+        },
+        "DataObtainRate": {
+          "valid": 42336,
+          "missing": 0,
+          "zero": 23655,
+          "rawZero": 23655
+        },
+        "StdDev": {
+          "valid": 18681,
+          "missing": 23655,
+          "zero": 190,
+          "rawZero": 190
+        },
+        "Max WindSpeed": {
+          "valid": 15109,
+          "missing": 27227,
+          "zero": 0,
+          "rawZero": 0
+        },
+        "Min WindSpeed": {
+          "valid": 15109,
+          "missing": 27227,
+          "zero": 0,
+          "rawZero": 0
+        },
+        "ZWind": {
+          "valid": 15109,
+          "missing": 27227,
+          "zero": 243,
+          "rawZero": 243
+        },
+        "ZWind StdDev": {
+          "valid": 15109,
+          "missing": 27227,
+          "zero": 0,
+          "rawZero": 0
+        }
+      }
+    }
+  ],
+  "ppiPitchGroups": {
+    "0.92": {
+      "count": 26,
+      "fileCount": 26,
+      "embeddedFile": "CDL_3D_scan_PPI_FromAzimuth0.00_ToAzimuth358.00_PitchAngle0.92_Resolution150_StartIndex002_LOSWind_20260831 080836.csv",
+      "rowsPerFile": 84,
+      "totalRows": 2184,
+      "gates": 229,
+      "firstGate": "300m",
+      "lastGate": "34500m",
+      "sampleTime": "2026-08-31 08:08:36"
+    },
+    "1.60": {
+      "count": 26,
+      "fileCount": 26,
+      "embeddedFile": "CDL_3D_scan_PPI_FromAzimuth0.00_ToAzimuth358.00_PitchAngle1.60_Resolution150_StartIndex002_LOSWind_20260831 080031.csv",
+      "rowsPerFile": 84,
+      "totalRows": 2184,
+      "gates": 229,
+      "firstGate": "300m",
+      "lastGate": "34500m",
+      "sampleTime": "2026-08-31 08:00:32"
+    },
+    "14.71": {
+      "count": 26,
+      "fileCount": 26,
+      "embeddedFile": "CDL_3D_scan_PPI_FromAzimuth0.00_ToAzimuth358.00_PitchAngle14.71_Resolution150_StartIndex002_LOSWind_20260831 080659.csv",
+      "rowsPerFile": 84,
+      "totalRows": 2184,
+      "gates": 229,
+      "firstGate": "300m",
+      "lastGate": "34500m",
+      "sampleTime": "2026-08-31 08:07:00"
+    },
+    "2.81": {
+      "count": 26,
+      "fileCount": 26,
+      "embeddedFile": "CDL_3D_scan_PPI_FromAzimuth0.00_ToAzimuth358.00_PitchAngle2.81_Resolution150_StartIndex002_LOSWind_20260831 080208.csv",
+      "rowsPerFile": 84,
+      "totalRows": 2184,
+      "gates": 229,
+      "firstGate": "300m",
+      "lastGate": "34500m",
+      "sampleTime": "2026-08-31 08:02:09"
+    },
+    "4.90": {
+      "count": 26,
+      "fileCount": 26,
+      "embeddedFile": "CDL_3D_scan_PPI_FromAzimuth0.00_ToAzimuth358.00_PitchAngle4.90_Resolution150_StartIndex002_LOSWind_20260831 080345.csv",
+      "rowsPerFile": 84,
+      "totalRows": 2184,
+      "gates": 229,
+      "firstGate": "300m",
+      "lastGate": "34500m",
+      "sampleTime": "2026-08-31 08:03:46"
+    },
+    "8.53": {
+      "count": 26,
+      "fileCount": 26,
+      "embeddedFile": "CDL_3D_scan_PPI_FromAzimuth0.00_ToAzimuth358.00_PitchAngle8.53_Resolution150_StartIndex002_LOSWind_20260831 080522.csv",
+      "rowsPerFile": 84,
+      "totalRows": 2184,
+      "gates": 229,
+      "firstGate": "300m",
+      "lastGate": "34500m",
+      "sampleTime": "2026-08-31 08:05:23"
+    }
+  }
+}

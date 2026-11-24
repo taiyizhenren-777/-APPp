@@ -1,0 +1,136 @@
+{
+  "schema": 1,
+  "extracted_at": "2026-11-05T14:48:19",
+  "source_html": "C:\\Users\\太白金星\\Desktop\\气象智创工坊_V6_完整交付包_已修复\\气象智创工坊_V6_完整交付包\\01_Standalone_App\\Meteorological_AI_Studio_Agent_Canvas_App.html",
+  "source_sha256": "326b27a662564f3db20a700b1341f0c8e02d046d044be9a39c5483e9ff7aa3db",
+  "datasets": [
+    {
+      "file": "dbs_2026-09-02.json",
+      "name": "实测 · 强风切变过程 2026-09-02",
+      "kind": "dbs",
+      "key": "2026-09-02",
+      "rows": 144,
+      "cols": 294,
+      "missing": 27227,
+      "missing_rate": 0.6431
+    },
+    {
+      "file": "dbs_2026-09-01.json",
+      "name": "实测 · 平稳边界层过程 2026-09-01",
+      "kind": "dbs",
+      "key": "2026-09-01",
+      "rows": 144,
+      "cols": 294,
+      "missing": 29295,
+      "missing_rate": 0.692
+    },
+    {
+      "file": "dbs_EXT_ZENODO_1475197.json",
+      "name": "合成 · 沿海风电场 WindCube8 + SCADA",
+      "kind": "dbs",
+      "key": "EXT_ZENODO_1475197",
+      "rows": 24,
+      "cols": 24,
+      "missing": 2,
+      "missing_rate": 0.0035
+    },
+    {
+      "file": "dbs_EXT_DATAGOV_EMPIRE_BUOY.json",
+      "name": "合成 · 漂浮式激光雷达 + 海浪浮标",
+      "kind": "dbs",
+      "key": "EXT_DATAGOV_EMPIRE_BUOY",
+      "rows": 24,
+      "cols": 24,
+      "missing": 2,
+      "missing_rate": 0.0035
+    },
+    {
+      "file": "dbs_EXT_EU_BSH_OFFSHORE.json",
+      "name": "合成 · 海上风能多高度层",
+      "kind": "dbs",
+      "key": "EXT_EU_BSH_OFFSHORE",
+      "rows": 24,
+      "cols": 24,
+      "missing": 2,
+      "missing_rate": 0.0035
+    },
+    {
+      "file": "dbs_EXT_NOAA_ISD_FY4B_QINGDAO.json",
+      "name": "合成 · 地面站 + FY-4B 卫星 TBB",
+      "kind": "dbs",
+      "key": "EXT_NOAA_ISD_FY4B_QINGDAO",
+      "rows": 24,
+      "cols": 24,
+      "missing": 2,
+      "missing_rate": 0.0035
+    },
+    {
+      "file": "ppi_0.92.json",
+      "name": "PPI 扫描 · 仰角 0.92° · 2026-08-31 08:08:36",
+      "kind": "scan",
+      "key": "PPI_0.92",
+      "rows": 84,
+      "cols": 229,
+      "missing": 0,
+      "missing_rate": 0.0
+    },
+    {
+      "file": "ppi_1.60.json",
+      "name": "PPI 扫描 · 仰角 1.60° · 2026-08-31 08:00:32",
+      "kind": "scan",
+      "key": "PPI_1.60",
+      "rows": 84,
+      "cols": 229,
+      "missing": 0,
+      "missing_rate": 0.0
+    },
+    {
+      "file": "ppi_2.81.json",
+      "name": "PPI 扫描 · 仰角 2.81° · 2026-08-31 08:02:09",
+      "kind": "scan",
+      "key": "PPI_2.81",
+      "rows": 84,
+      "cols": 229,
+      "missing": 0,
+      "missing_rate": 0.0
+    },
+    {
+      "file": "ppi_4.90.json",
+      "name": "PPI 扫描 · 仰角 4.90° · 2026-08-31 08:03:46",
+      "kind": "scan",
+      "key": "PPI_4.90",
+      "rows": 84,
+      "cols": 229,
+      "missing": 0,
+      "missing_rate": 0.0
+    },
+    {
+      "file": "ppi_8.53.json",
+      "name": "PPI 扫描 · 仰角 8.53° · 2026-08-31 08:05:23",
+      "kind": "scan",
+      "key": "PPI_8.53",
+      "rows": 84,
+      "cols": 229,
+      "missing": 0,
+      "missing_rate": 0.0
+    },
+    {
+      "file": "ppi_14.71.json",
+      "name": "PPI 扫描 · 仰角 14.71° · 2026-08-31 08:07:00",
+      "kind": "scan",
+      "key": "PPI_14.71",
+      "rows": 84,
+      "cols": 229,
+      "missing": 0,
+      "missing_rate": 0.0
+    }
+  ],
+  "demo_csv": [
+    "synthetic_demo_1_windcube8_lidar_scada.csv",
+    "synthetic_demo_2_floating_lidar_wave_buoy.csv",
+    "synthetic_demo_3_offshore_wind_50_350m.csv",
+    "synthetic_demo_4_surface_station_fy4b_fusion.csv",
+    "synthetic_demo_5_fy4b_satellite_cloud_tbb.csv",
+    "synthetic_demo_6_era5_marine_port.csv"
+  ]
+}

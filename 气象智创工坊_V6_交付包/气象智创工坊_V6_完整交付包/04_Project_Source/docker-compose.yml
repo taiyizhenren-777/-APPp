@@ -1,0 +1,18 @@
+﻿version: '3.8'
+
+services:
+  leice-meteorological-microservice:
+    build:
+      context: ..
+      dockerfile: 04_Project_Source/Dockerfile
+    image: leice-meteorological-microservice:6.1
+    container_name: leice-meteorological-microservice-v6
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped

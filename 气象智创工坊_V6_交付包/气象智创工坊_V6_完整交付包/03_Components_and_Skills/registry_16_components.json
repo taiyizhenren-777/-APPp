@@ -1,0 +1,650 @@
+[
+  {
+    "id": "dbs-csv-reader",
+    "name": "DBS5垂直风廓线CSV解析组件",
+    "category": "数据读取解析",
+    "origin": "已有Harness组件 (approved v0.2.0)",
+    "version": "0.2.0",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "weather-data-parser",
+    "description": "解析脉冲相干测风激光雷达 DBS5 CSV 文件（144帧×294层，127m~4292m），正则提取高度层与9项物理量，保留真实0.0值。",
+    "inputs": [
+      {
+        "name": "file",
+        "type": "string",
+        "required": true,
+        "desc": "DBS CSV 相对路径",
+        "unit": "path"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "dbsDataset",
+        "type": "DbsDataset",
+        "desc": "144×294 标准风廓线矩阵",
+        "unit": "m/s, deg, dB, %",
+        "required": true
+      }
+    ],
+    "schema": {
+      "heightLevels": 294,
+      "timeSteps": 144,
+      "missingCode": 999,
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [],
+    "scenario": "全场景基础数据接入",
+    "sampleData": "avewind/CDL_3D10K_..._20260902 000002.csv (144×294)"
+  },
+  {
+    "id": "ppi-csv-reader",
+    "name": "PPI极坐标径向风CSV解析组件",
+    "category": "数据读取解析",
+    "origin": "已有Harness组件 (approved v0.2.0)",
+    "version": "0.2.0",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "weather-data-parser",
+    "description": "解析激光雷达 PPI 扫描 CSV 文件（6仰角 0.92°~14.71°，84射线×229距离库 300m~34500m），归一化时间戳并提取4项径向物理量。",
+    "inputs": [
+      {
+        "name": "file",
+        "type": "string",
+        "required": true,
+        "desc": "PPI CSV 相对路径",
+        "unit": "path"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "ppiScan",
+        "type": "PpiScan",
+        "desc": "84×229 极坐标扫描矩阵",
+        "unit": "m/s, dB, MHz",
+        "required": true
+      }
+    ],
+    "schema": {
+      "rays": 84,
+      "gates": 229,
+      "firstGateM": 300,
+      "lastGateM": 34500,
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [],
+    "scenario": "低空扫描 / 港口强风径向监测",
+    "sampleData": "PPIwind/PitchAngle0.92..14.71 (84×229)"
+  },
+  {
+    "id": "satellite-open-fusion-engine",
+    "name": "多源气象与海洋合成数据接入组件",
+    "category": "数据读取解析",
+    "origin": "新增参赛组件",
+    "version": "1.0.0",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "satellite-ocean-data-spec",
+    "description": "接入基于公开气象/海洋 Schema 构建的多源合成示意数据（SYNTHETIC-DEMO），并与实测雷达时间轴对齐。",
+    "inputs": [
+      {
+        "name": "dbsDataset",
+        "type": "DbsDataset",
+        "required": true,
+        "desc": "实测DBS时间轴基准",
+        "unit": "m/s, deg, dB, %"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "fusionSeries",
+        "type": "FusionSeries",
+        "desc": "多源合成示意对齐序列",
+        "unit": "unitless",
+        "required": true
+      }
+    ],
+    "schema": {
+      "isSyntheticDemo": true,
+      "license": "N/A - synthetic demo",
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [
+      "dbs-csv-reader"
+    ],
+    "scenario": "多源融合演示 / 港口与风电扩展场景",
+    "sampleData": "SYNTHETIC-DEMO 24h 时间相位推演序列"
+  },
+  {
+    "id": "radar-data-qc",
+    "name": "激光雷达缺测999与零值保护质控组件",
+    "category": "数据质量控制",
+    "origin": "新增参赛组件",
+    "version": "1.1.0",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "radar-data-quality",
+    "description": "严格将 999/<=-999/NaN/空串标记为缺测，100% 保护真实 0.0 观测值，并将 DataObtainRate(0~1) 转换为百分比[0,100]%。",
+    "inputs": [
+      {
+        "name": "dbsDataset",
+        "type": "DbsDataset",
+        "required": true,
+        "desc": "原始DBS或PPI数据集",
+        "unit": "m/s, deg, dB, %"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "qcDataset",
+        "type": "QcDataset",
+        "desc": "质控清洗后标准数据集",
+        "unit": "unitless",
+        "required": true
+      }
+    ],
+    "schema": {
+      "preserveZero": true,
+      "missingValue": 999,
+      "obtainRateScale": 100.0,
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [
+      "dbs-csv-reader",
+      "ppi-csv-reader"
+    ],
+    "scenario": "全链路数据质量控制",
+    "sampleData": "09-01 保留 26,807 个真实 0.0；09-02 保留 24,090 个真实 0.0"
+  },
+  {
+    "id": "radar-signal-quality",
+    "name": "雷达信噪比与各层获取率诊断组件",
+    "category": "数据质量控制",
+    "origin": "新增参赛组件",
+    "version": "1.0.0",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "radar-data-quality",
+    "description": "统计 127m~4292m 共 294 个高度层的算术平均获取率(%)与原始 MeanSNR 列值分布（标注原始工程列值未做 dB 换算）。",
+    "inputs": [
+      {
+        "name": "qcDataset",
+        "type": "QcDataset",
+        "required": true,
+        "desc": "质控后数据集",
+        "unit": "unitless"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "qualityReport",
+        "type": "QualityReport",
+        "desc": "294层获取率与SNR诊断结果",
+        "unit": "%",
+        "required": true
+      }
+    ],
+    "schema": {
+      "rawSnrPreserved": true,
+      "levels": 294,
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [
+      "radar-data-qc"
+    ],
+    "scenario": "雷达设备探测性能与信号置信度核查",
+    "sampleData": "127m~4292m 294层获取率与原始SNR分布"
+  },
+  {
+    "id": "wind-profile-chart",
+    "name": "多高度风速与风向垂直廓线图组件",
+    "category": "图表与可视化",
+    "origin": "已有Harness组件 (approved v0.1.3)",
+    "version": "0.1.3",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "leice-chart-packages",
+    "description": "绘制 127m~4292m 共 294 层水平风速与风向垂直廓线，遇到 999 缺测自动断线跳过，真实 0.0 正常绘制。",
+    "inputs": [
+      {
+        "name": "qcDataset",
+        "type": "QcDataset",
+        "required": true,
+        "desc": "质控后廓线数据",
+        "unit": "unitless"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "vueChart",
+        "type": "VueComponent",
+        "desc": "ProfileChart 视图实例",
+        "unit": "unitless",
+        "required": true
+      }
+    ],
+    "schema": {
+      "vueOptionsApi": true,
+      "skipMissing999": true,
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [
+      "radar-data-qc"
+    ],
+    "scenario": "单时次垂直风廓线精细诊断",
+    "sampleData": "127m~4292m 垂直风速/风向双线"
+  },
+  {
+    "id": "barb-thi-chart",
+    "name": "DBS风羽时间-高度剖面图组件",
+    "category": "图表与可视化",
+    "origin": "已有Harness组件 (approved v0.1.0)",
+    "version": "0.1.0",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "leice-chart-packages",
+    "description": "采用离屏 ImageData 像素缓冲 + 矢量风向杆绘制 144 帧 × 294 层全天风场时高剖面图（BarbThiChart）。",
+    "inputs": [
+      {
+        "name": "qcDataset",
+        "type": "QcDataset",
+        "required": true,
+        "desc": "144×294 风速风向矩阵",
+        "unit": "unitless"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "vueChart",
+        "type": "VueComponent",
+        "desc": "BarbThiChart 视图实例",
+        "unit": "unitless",
+        "required": true
+      }
+    ],
+    "schema": {
+      "offscreenImageData": true,
+      "gridShape": [
+        144,
+        294
+      ],
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [
+      "radar-data-qc"
+    ],
+    "scenario": "全天24h边界层与高空风场演变监测",
+    "sampleData": "144帧×294层离屏加速热力与风羽图"
+  },
+  {
+    "id": "ppi-scan-chart",
+    "name": "PPI极坐标径向风扫描图组件",
+    "category": "图表与可视化",
+    "origin": "已有Harness组件 (approved v0.1.9)",
+    "version": "0.1.9",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "leice-chart-packages",
+    "description": "采用 360 项方位角查表与离屏像素渲染 84 射线 × 229 距离库（300m~34500m）极坐标径向风/信噪比/谱宽/谱强扫描图。",
+    "inputs": [
+      {
+        "name": "qcDataset",
+        "type": "QcDataset",
+        "required": true,
+        "desc": "84×229 PPI扫描数据",
+        "unit": "unitless"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "vueChart",
+        "type": "VueComponent",
+        "desc": "ScanChart 极坐标视图实例",
+        "unit": "unitless",
+        "required": true
+      }
+    ],
+    "schema": {
+      "azimuthLut360": true,
+      "gates": 229,
+      "maxRangeM": 34500,
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [
+      "radar-data-qc"
+    ],
+    "scenario": "多仰角径向风场与港区海面通道扫描",
+    "sampleData": "0.92°~14.71° 84×229 极坐标扫描"
+  },
+  {
+    "id": "temp-humidity-dual-line",
+    "name": "地面温湿度双轴时序趋势图组件",
+    "category": "图表与可视化",
+    "origin": "已有Harness组件 (approved v0.1.1)",
+    "version": "0.1.1",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "leice-chart-packages",
+    "description": "绘制 144 个时间步（00:00~23:50）地面温度(°C)、相对湿度(%)与气压(hPa)双轴趋势曲线（DualAxisLine）。",
+    "inputs": [
+      {
+        "name": "qcDataset",
+        "type": "QcDataset",
+        "required": true,
+        "desc": "144步地面温湿压序列",
+        "unit": "unitless"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "vueChart",
+        "type": "VueComponent",
+        "desc": "DualAxisLine 视图实例",
+        "unit": "unitless",
+        "required": true
+      }
+    ],
+    "schema": {
+      "timeSteps": 144,
+      "dualAxis": true,
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [
+      "radar-data-qc"
+    ],
+    "scenario": "地面气象要素日变化与冷池出流监测",
+    "sampleData": "144步温度(°C)与湿度(%)双轴曲线"
+  },
+  {
+    "id": "vertical-wind-thi",
+    "name": "垂直风速(ZWind)时间-高度剖面图组件",
+    "category": "图表与可视化",
+    "origin": "已有Harness组件 (approved v0.1.0)",
+    "version": "0.1.0",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "leice-chart-packages",
+    "description": "采用离屏 ImageData 绘制 144 帧 × 294 层垂直气流速度 ZWind(m/s) 时高热力图，直观展现上升与下沉气流区。",
+    "inputs": [
+      {
+        "name": "qcDataset",
+        "type": "QcDataset",
+        "required": true,
+        "desc": "144×294 ZWind矩阵",
+        "unit": "unitless"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "vueChart",
+        "type": "VueComponent",
+        "desc": "ThiChart-ZWind 视图实例",
+        "unit": "unitless",
+        "required": true
+      }
+    ],
+    "schema": {
+      "offscreenImageData": true,
+      "unit": "m/s",
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [
+      "radar-data-qc"
+    ],
+    "scenario": "强对流下沉气流与低空垂直涡旋监测",
+    "sampleData": "144×294 ZWind 离屏热力剖面"
+  },
+  {
+    "id": "spatial-fusion-gis-chart",
+    "name": "多源空间分布与风切变热力叠加组件",
+    "category": "图表与可视化",
+    "origin": "新增参赛组件",
+    "version": "1.0.0",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "weather-workflow-builder",
+    "description": "采用离屏 ImageData 渲染 144 帧 × 294 层垂直风切变率矩阵及多源空间叠加态势视图。",
+    "inputs": [
+      {
+        "name": "shearSeries",
+        "type": "WindShearSeries",
+        "required": true,
+        "desc": "风切变矩阵数据",
+        "unit": "unitless"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "vueChart",
+        "type": "VueComponent",
+        "desc": "空间与切变叠加视图实例",
+        "unit": "unitless",
+        "required": true
+      }
+    ],
+    "schema": {
+      "offscreenImageData": true,
+      "noFakeGisLatLon": true,
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [
+      "wind-shear-analyzer"
+    ],
+    "scenario": "四大业务场景空间态势与风切变矩阵展示",
+    "sampleData": "144×294 垂直风切变率离屏热力图"
+  },
+  {
+    "id": "wind-shear-analyzer",
+    "name": "相邻高度层垂直风切变计算组件",
+    "category": "数值计算与风险",
+    "origin": "新增参赛组件",
+    "version": "1.0.0",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "radar-hazard-algorithm",
+    "description": "计算 127m~4292m 相邻有效高度层的水平风速垂直切变率 S = |ΔV/Δz| (1/s)，统计超阈值层数与全层极值。",
+    "inputs": [
+      {
+        "name": "qcDataset",
+        "type": "QcDataset",
+        "required": true,
+        "desc": "质控后DBS风速矩阵",
+        "unit": "unitless"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "shearSeries",
+        "type": "WindShearSeries",
+        "desc": "144×294 风切变率矩阵与超限统计",
+        "unit": "unitless",
+        "required": true
+      }
+    ],
+    "schema": {
+      "defaultThreshold": 0.02,
+      "unit": "1/s",
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [
+      "radar-data-qc"
+    ],
+    "scenario": "低空飞行风切变预警 / 风机叶轮切变载荷计算",
+    "sampleData": "144×294 垂直切变率矩阵 (阈值 0.020/s)"
+  },
+  {
+    "id": "turbulence-gust-analyzer",
+    "name": "湍流强度与阵风脉动特征计算组件",
+    "category": "数值计算与风险",
+    "origin": "新增参赛组件",
+    "version": "1.0.0",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "radar-hazard-algorithm",
+    "description": "基于 StdDev、Max WindSpeed、Min WindSpeed 与 ZWind StdDev 计算湍流强度 TI = σ/V 与阵风系数 G = Vmax/V。",
+    "inputs": [
+      {
+        "name": "qcDataset",
+        "type": "QcDataset",
+        "required": true,
+        "desc": "质控后DBS数据集",
+        "unit": "unitless"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "turbulenceReport",
+        "type": "TurbulenceSeries",
+        "desc": "湍流强度TI与阵风极值矩阵",
+        "unit": "unitless",
+        "required": true
+      }
+    ],
+    "schema": {
+      "gustThresholdMs": 15.0,
+      "tiAlert": 0.25,
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [
+      "radar-data-qc"
+    ],
+    "scenario": "低空颠簸诊断 / 港口岸桥防阵风预警",
+    "sampleData": "144×294 StdDev 与 MaxWindSpeed 阵风分析"
+  },
+  {
+    "id": "wind-field-3d-inversion",
+    "name": "三维风场分量反演与急流核提取组件",
+    "category": "数值计算与风险",
+    "origin": "新增参赛组件",
+    "version": "1.1.0",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "weather-data-standard-spec",
+    "description": "由水平风速、风向与垂直风速 ZWind 反演三维风矢量 (U, V, W)、风切变幂律指数 α 及低空急流核高度层。",
+    "inputs": [
+      {
+        "name": "qcDataset",
+        "type": "QcDataset",
+        "required": true,
+        "desc": "质控后DBS数据集",
+        "unit": "unitless"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "wind3D",
+        "type": "Wind3DSeries",
+        "desc": "三维风分量与急流核特征",
+        "unit": "unitless",
+        "required": true
+      }
+    ],
+    "schema": {
+      "heights": 294,
+      "powerLawAlpha": true,
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [
+      "radar-data-qc"
+    ],
+    "scenario": "低空飞行计划气象场景 / 风电微观选址",
+    "sampleData": "U/V/W 三维分量与幂律切变指数 α"
+  },
+  {
+    "id": "wind-power-port-dispatch",
+    "name": "风电功率推演与港口航运防风调度组件",
+    "category": "数值计算与风险",
+    "origin": "新增参赛组件",
+    "version": "1.0.0",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "weather-api-contract-dev",
+    "description": "计算轮毂高度层风功率密度 P = 0.5·ρ·V³ (W/m²) 与 25m/s 切出保护告警，以及港口岸桥 15m/s 防阵风等级。",
+    "inputs": [
+      {
+        "name": "wind3D",
+        "type": "Wind3DSeries",
+        "required": true,
+        "desc": "三维风场数据",
+        "unit": "unitless"
+      },
+      {
+        "name": "turbulenceReport",
+        "type": "TurbulenceSeries",
+        "required": true,
+        "desc": "阵风与湍流数据",
+        "unit": "unitless"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "dispatchResult",
+        "type": "DispatchAssessment",
+        "desc": "风电功率与港口防风调度结论",
+        "unit": "unitless",
+        "required": true
+      }
+    ],
+    "schema": {
+      "cutOutWindMs": 25.0,
+      "portCraneStopMs": 15.0,
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [
+      "wind-field-3d-inversion",
+      "turbulence-gust-analyzer"
+    ],
+    "scenario": "风电功率预测 / 港口强风预警 / 航运调度",
+    "sampleData": "轮毂风功率密度 W/m² 与岸桥三级防风判据"
+  },
+  {
+    "id": "weather-risk-index",
+    "name": "多场景气象综合风险指数评估组件",
+    "category": "数值计算与风险",
+    "origin": "新增参赛组件",
+    "version": "1.0.0",
+    "status": "enabled",
+    "testStatus": "passed",
+    "skill": "radar-hazard-algorithm",
+    "description": "融合水平风速、垂直风切变、垂直气流 ZWind 与数据获取率计算 0~100 综合风险指数（附非适航认证免责声明）。",
+    "inputs": [
+      {
+        "name": "qcDataset",
+        "type": "QcDataset",
+        "required": true,
+        "desc": "质控后数据集",
+        "unit": "unitless"
+      },
+      {
+        "name": "shearSeries",
+        "type": "WindShearSeries",
+        "required": true,
+        "desc": "风切变序列",
+        "unit": "unitless"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "riskAssessment",
+        "type": "RiskAssessment",
+        "desc": "0~100风险分与分级预警建议",
+        "unit": "score (0-100)",
+        "required": true
+      }
+    ],
+    "schema": {
+      "nonAirworthinessDisclaimer": true,
+      "scoreRange": [
+        0,
+        100
+      ],
+      "missingPolicy": "仅将 999、<= -999、NaN、空串判为缺测（编码为 999）；真实测量值 0.0 严格保留为有效值，缺测格在绘图与统计中跳过、不插值。"
+    },
+    "dependencies": [
+      "radar-data-qc",
+      "wind-shear-analyzer"
+    ],
+    "scenario": "低空飞行保障 / 城市气象公共服务预警",
+    "sampleData": "0~100 透明规则风险评分与分级结论"
+  }
+]

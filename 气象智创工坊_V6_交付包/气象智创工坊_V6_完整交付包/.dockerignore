@@ -1,0 +1,11 @@
+.git
+_backup_*
+.run
+__pycache__
+*.pyc
+node_modules
+.idea
+.vscode
+05_Reports
+06_Demo_Guide
+02_Synthetic_Datasets

@@ -1,0 +1,25 @@
+# 16 个标准化气象组件统一输入输出元规范契约表（IO_Contract_16）
+
+- **注册表主文件**：`04_Project_Source/.harness/components/registry.json`
+- **注册表镜像文件**：`03_Components_and_Skills/registry_16_components.json`
+- **SHA256 一致性哈希**：`d3bb9febc6fb2a51eac02cdec16f949d17b50c45bd522153074a40f7d4324477`
+- **15 个顶层必选元字段**：`id`, `name`, `category`, `origin`, `version`, `status`, `testStatus`, `skill`, `description`, `inputs`, `outputs`, `schema`, `dependencies`, `scenario`, `sampleData`（16/16 组件全部严格包含此 15 个字段，且每个 I/O 条目均包含 `name`, `type`, `unit`, `required`, `desc` 五元组与 `schema.missingPolicy`）。
+
+| 序号 | 组件 ID (`kebab-case`) | 组件名称 | 分类 | 来源标识 | 版本 | 输入契约 (`name / type / unit / required / desc`) | 输出契约 (`name / type / unit / required / desc`) | 缺测策略 (`missingPolicy`) |
+|---|---|---|---|---|---|---|---|---|
+| 1 | `dbs-csv-reader` | DBS5垂直风廓线CSV解析组件 | 数据读取解析 | 已有Harness组件 (approved v0.2.0) | `v0.2.0` | `file` (string, 单位:path, 必填:True, DBS CSV 相对路径) | `dbsDataset` (DbsDataset, 单位:m/s, deg, dB, %, 必填:True, 144×294 标准风廓线矩阵) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 2 | `ppi-csv-reader` | PPI极坐标径向风CSV解析组件 | 数据读取解析 | 已有Harness组件 (approved v0.2.0) | `v0.2.0` | `file` (string, 单位:path, 必填:True, PPI CSV 相对路径) | `ppiScan` (PpiScan, 单位:m/s, dB, MHz, 必填:True, 84×229 极坐标扫描矩阵) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 3 | `satellite-open-fusion-engine` | 多源气象与海洋合成数据接入组件 | 数据读取解析 | 新增参赛组件 | `v1.0.0` | `dbsDataset` (DbsDataset, 单位:m/s, deg, dB, %, 必填:True, 实测DBS时间轴基准) | `fusionSeries` (FusionSeries, 单位:unitless, 必填:True, 多源合成示意对齐序列) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 4 | `radar-data-qc` | 激光雷达缺测999与零值保护质控组件 | 数据质量控制 | 新增参赛组件 | `v1.1.0` | `dbsDataset` (DbsDataset, 单位:m/s, deg, dB, %, 必填:True, 原始DBS或PPI数据集) | `qcDataset` (QcDataset, 单位:unitless, 必填:True, 质控清洗后标准数据集) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 5 | `radar-signal-quality` | 雷达信噪比与各层获取率诊断组件 | 数据质量控制 | 新增参赛组件 | `v1.0.0` | `qcDataset` (QcDataset, 单位:unitless, 必填:True, 质控后数据集) | `qualityReport` (QualityReport, 单位:%, 必填:True, 294层获取率与SNR诊断结果) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 6 | `wind-profile-chart` | 多高度风速与风向垂直廓线图组件 | 图表与可视化 | 已有Harness组件 (approved v0.1.3) | `v0.1.3` | `qcDataset` (QcDataset, 单位:unitless, 必填:True, 质控后廓线数据) | `vueChart` (VueComponent, 单位:unitless, 必填:True, ProfileChart 视图实例) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 7 | `barb-thi-chart` | DBS风羽时间-高度剖面图组件 | 图表与可视化 | 已有Harness组件 (approved v0.1.0) | `v0.1.0` | `qcDataset` (QcDataset, 单位:unitless, 必填:True, 144×294 风速风向矩阵) | `vueChart` (VueComponent, 单位:unitless, 必填:True, BarbThiChart 视图实例) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 8 | `ppi-scan-chart` | PPI极坐标径向风扫描图组件 | 图表与可视化 | 已有Harness组件 (approved v0.1.9) | `v0.1.9` | `qcDataset` (QcDataset, 单位:unitless, 必填:True, 84×229 PPI扫描数据) | `vueChart` (VueComponent, 单位:unitless, 必填:True, ScanChart 极坐标视图实例) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 9 | `temp-humidity-dual-line` | 地面温湿度双轴时序趋势图组件 | 图表与可视化 | 已有Harness组件 (approved v0.1.1) | `v0.1.1` | `qcDataset` (QcDataset, 单位:unitless, 必填:True, 144步地面温湿压序列) | `vueChart` (VueComponent, 单位:unitless, 必填:True, DualAxisLine 视图实例) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 10 | `vertical-wind-thi` | 垂直风速(ZWind)时间-高度剖面图组件 | 图表与可视化 | 已有Harness组件 (approved v0.1.0) | `v0.1.0` | `qcDataset` (QcDataset, 单位:unitless, 必填:True, 144×294 ZWind矩阵) | `vueChart` (VueComponent, 单位:unitless, 必填:True, ThiChart-ZWind 视图实例) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 11 | `spatial-fusion-gis-chart` | 多源空间分布与风切变热力叠加组件 | 图表与可视化 | 新增参赛组件 | `v1.0.0` | `shearSeries` (WindShearSeries, 单位:unitless, 必填:True, 风切变矩阵数据) | `vueChart` (VueComponent, 单位:unitless, 必填:True, 空间与切变叠加视图实例) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 12 | `wind-shear-analyzer` | 相邻高度层垂直风切变计算组件 | 数值计算与风险 | 新增参赛组件 | `v1.0.0` | `qcDataset` (QcDataset, 单位:unitless, 必填:True, 质控后DBS风速矩阵) | `shearSeries` (WindShearSeries, 单位:unitless, 必填:True, 144×294 风切变率矩阵与超限统计) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 13 | `turbulence-gust-analyzer` | 湍流强度与阵风脉动特征计算组件 | 数值计算与风险 | 新增参赛组件 | `v1.0.0` | `qcDataset` (QcDataset, 单位:unitless, 必填:True, 质控后DBS数据集) | `turbulenceReport` (TurbulenceSeries, 单位:unitless, 必填:True, 湍流强度TI与阵风极值矩阵) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 14 | `wind-field-3d-inversion` | 三维风场分量反演与急流核提取组件 | 数值计算与风险 | 新增参赛组件 | `v1.1.0` | `qcDataset` (QcDataset, 单位:unitless, 必填:True, 质控后DBS数据集) | `wind3D` (Wind3DSeries, 单位:unitless, 必填:True, 三维风分量与急流核特征) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 15 | `wind-power-port-dispatch` | 风电功率推演与港口航运防风调度组件 | 数值计算与风险 | 新增参赛组件 | `v1.0.0` | `wind3D` (Wind3DSeries, 单位:unitless, 必填:True, 三维风场数据); `turbulenceReport` (TurbulenceSeries, 单位:unitless, 必填:True, 阵风与湍流数据) | `dispatchResult` (DispatchAssessment, 单位:unitless, 必填:True, 风电功率与港口防风调度结论) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |
+| 16 | `weather-risk-index` | 多场景气象综合风险指数评估组件 | 数值计算与风险 | 新增参赛组件 | `v1.0.0` | `qcDataset` (QcDataset, 单位:unitless, 必填:True, 质控后数据集); `shearSeries` (WindShearSeries, 单位:unitless, 必填:True, 风切变序列) | `riskAssessment` (RiskAssessment, 单位:score (0-100), 必填:True, 0~100风险分与分级预警建议) | 仅将 999、<= -999、NaN、空串判为缺测（编码为 99... |

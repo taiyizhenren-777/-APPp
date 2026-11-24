@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">气象工作台</string>
+    <string name="server_url_hint">输入后端地址，例如 https://your-domain.com</string>
+    <string name="btn_connect">连 接</string>
+    <string name="status_connecting">连接中…</string>
+    <string name="err_invalid_url">URL 格式错误</string>
+    <string name="err_connection_failed">连接失败，请确认服务器地址正确</string>
+</resources>

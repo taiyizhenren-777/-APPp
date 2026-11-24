@@ -1,0 +1,25 @@
+# 二进制类型声明（避免换行/编码转换破坏文件）
+*.zip   binary
+*.pptx  binary
+*.docx  binary
+*.doc   binary
+*.xlsx  binary
+*.pdf   binary
+*.apk   binary
+*.jar   binary
+*.wav   binary
+*.mp4   binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.woff  binary
+*.woff2 binary
+*.ttf   binary
+
+# 说明：本仓库不使用 Git LFS。
+# 原因：GitHub 单文件硬上限 100MB，本项目中超过该上限的两个文件
+#   - 气象智创工厂移动端APP开发包_v3.1.zip（162MB，与该目录内容一致）
+#   - 气象智创工厂移动端APP开发包_v3.1/promo/气象工作台上线片_40s.mp4（134MB 母版）
+# 改由本仓库 GitHub Release「v1.0-deliverables」附件归档，见 README「大文件」章节。
+# 仓库内保留同名目录与 720p 分享版视频（23.5MB），内容完整可运行。

@@ -1,0 +1,10 @@
+﻿*.iml
+.gradle/
+/local.properties
+/.idea/
+/.cxx
+/Dockerfile
+docker-compose.yml
+/node_modules/
+/build/
+app/build/

@@ -1,0 +1,1 @@
+# Zero third-party pip packages required; radar_server.py and run_all_tests.py use Python 3.8+ standard library only.

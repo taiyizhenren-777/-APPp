@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#04070a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>气象工作台</title>
+  <link rel="stylesheet" href="/css/app.css" />
+  <link rel="stylesheet" href="/css/theme.css" />
+</head>
+<body>
+  <div id="routeProgress" class="route-progress"></div>
+  <div class="launch-screen" id="launchScreen" aria-hidden="true">
+    <div class="launch-glow"></div>
+    <div class="launch-sweep"></div>
+    <div class="launch-rings"><i></i><i></i><i></i></div>
+    <div class="launch-logo">气</div>
+    <div class="launch-title">气象工作台</div>
+    <div class="launch-sub">WEATHER WORKSPACE</div>
+    <div class="launch-progress"><span></span></div>
+    <div class="launch-hint">点击跳过</div>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">气</div>
+      <div class="brand-text">
+        <div class="brand-name">气象工作台</div>
+        <div class="brand-sub">个人气象工作台</div>
+      </div>
+    </div>
+    <nav class="nav" id="nav" aria-label="主导航"></nav>
+    <div class="top-actions">
+      <button class="chip" id="btnCurrentDataset" title="当前数据集">未选择数据</button>
+      <button class="chip" id="btnNet" title="联网中心">联网检查</button>
+      <button class="chip" id="btnAssistant" title="打开或收起 AI 助手">AI 助手</button>
+      <button class="chip" id="btnBackup" title="备份数据">备份</button>
+      <button class="chip" id="btnUser" title="账号" hidden>账号</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="assistant" id="assistant">
+      <div class="assistant-head">
+        <span>AI 助手</span>
+        <button class="icon-btn" id="btnAssistantClose" title="收起">×</button>
+      </div>
+      <div class="assistant-body" id="assistantBody">
+        <div class="assistant-empty">
+          正在加载助手…
+        </div>
+      </div>
+      <div class="assistant-input">
+        <textarea id="assistantInput" rows="2" placeholder="问数据、换图、找资料" disabled></textarea>
+        <button class="btn primary" disabled>发送</button>
+      </div>
+    </aside>
+
+    <main class="view" id="view"></main>
+  </div>
+
+  <footer class="statusbar">
+    <span id="statusStorage">存储正常</span>
+    <span id="statusSaved">最近保存 --</span>
+    <span id="statusNet">离线</span>
+    <span id="statusVersion" class="mono">v3.1.0</span>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div id="modalRoot"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
