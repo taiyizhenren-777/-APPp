@@ -1,0 +1,179 @@
+// All calculations use original, unrounded readings. The standalone export embeds these same functions.
+function numeric(raw) {
+  if (typeof raw !== "number" && (typeof raw !== "string" || !raw.trim())) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
+function observation(windRow, dirRow, column, height) {
+  const speed = numeric(windRow?.[column]);
+  const angle = numeric(dirRow?.[column]);
+  return {
+    height,
+    wind: speed !== null && speed >= 0 && speed !== 999 ? speed : null,
+    dir: angle !== null && angle >= 0 && angle <= 360 ? angle : null,
+  };
+}
+
+function timestamp(value) {
+  // Treat unzoned instrument timestamps as one clock, independent of the viewer's local timezone.
+  let text = String(value ?? "").trim().replace(" ", "T");
+  if (/^\d{2}:\d{2}/.test(text)) text = "1970-01-01T" + text;
+  if (/^\d{4}-\d\d-\d\dT/.test(text) && !/(Z|[+-]\d\d:?\d\d)$/i.test(text)) text += "Z";
+  return Date.parse(text);
+}
+
+function timeOfDay(value) {
+  return String(value ?? "").match(/(?:^|[T ])(\d\d:\d\d)(?::|$|Z|[+-])/)?.[1];
+}
+
+function sampleInterval(bundle, stamps) {
+  const declared = Number(bundle.step_sec || bundle.stats?.step_sec);
+  if (declared > 0) return declared;
+  const differences = [];
+  for (let i = 1; i < stamps.length; i += 1) {
+    const delta = (stamps[i] - stamps[i - 1]) / 1000;
+    if (delta > 0) differences.push(delta);
+  }
+  differences.sort((a, b) => a - b);
+  return differences.length ? differences[Math.floor((differences.length - 1) / 2)] : 0;
+}
+
+function vector(reading) {
+  if (reading.wind === 0) return [0, 0];
+  if (reading.wind === null || reading.dir === null) return null;
+  const angle = (reading.dir % 360) * Math.PI / 180;
+  return [-reading.wind * Math.sin(angle), -reading.wind * Math.cos(angle)];
+}
+
+function measure(readings) {
+  if (readings.length === 1) return readings[0].wind;
+  const [low, high] = readings;
+  const a = vector(low);
+  const b = vector(high);
+  return a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) / (high.height - low.height) : null;
+}
+
+export function analyze(bundle, spec) {
+  if (!Array.isArray(bundle?.times) || !Array.isArray(bundle.heights) || !Array.isArray(bundle.metrics?.wind)) {
+    throw new Error("请选择带有时间、高度和风速矩阵的 DBS 廓线 JSON。");
+  }
+  if (!["vector_shear", "wind_speed"].includes(spec.metric)) throw new Error("未知的分析指标。");
+  const paired = spec.metric === "vector_shear";
+  const lower = numeric(spec.lower_m);
+  const upper = numeric(spec.upper_m);
+  const threshold = numeric(spec.threshold);
+  const minimum = Number(spec.min_samples ?? 1);
+  if (lower === null || (paired && (upper === null || upper <= lower))) {
+    throw new Error("请设置实际高度，矢量切变的上层须高于下层。");
+  }
+  if (threshold === null || threshold < 0 || !Number.isInteger(minimum) || minimum < 1) {
+    throw new Error("阈值须为非负数，连续采样点数须为正整数。");
+  }
+  const start = spec.start_time || "00:00";
+  const end = spec.end_time || "23:59";
+  const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  if (!clock.test(start) || !clock.test(end) || start > end) {
+    throw new Error("请设置同日内有效的起止时分。");
+  }
+  const targets = paired ? [lower, upper] : [lower];
+  const heights = bundle.heights.map(numeric);
+  const columns = targets.map(height => heights.indexOf(height));
+  const missingHeights = targets.filter((height, i) => columns[i] < 0);
+  const stamps = bundle.times.map(timestamp);
+  const stepSeconds = sampleInterval(bundle, stamps);
+  const samples = [];
+  const events = [];
+  let active = null;
+  let validCount = 0;
+  let hitCount = 0;
+  let missingCount = 0;
+  let peak = null;
+  let peakIndex = null;
+
+  function closeEvent() {
+    if (active && active.count >= minimum) events.push(active);
+    active = null;
+  }
+
+  bundle.times.forEach((time, index) => {
+    const hhmm = timeOfDay(time);
+    const eligible = hhmm !== undefined && hhmm >= start && hhmm <= end;
+    const readings = columns.map((column, i) => observation(
+      bundle.metrics.wind[index], bundle.metrics.dir?.[index], column, targets[i],
+    ));
+    const value = eligible ? measure(readings) : null;
+    const hit = value !== null && value >= threshold;
+    const scalarGradient = eligible && paired && readings.every(item => item.wind !== null)
+      ? Math.abs(readings[1].wind - readings[0].wind) / (upper - lower) : null;
+    const contiguous = stepSeconds > 0 && stamps[index] - stamps[index - 1] === stepSeconds * 1000;
+    samples.push({ index, time, timestampMs: stamps[index], value, scalarGradient, eligible, hit, readings, contiguous });
+
+    if (eligible && value === null) missingCount += 1;
+    if (value !== null) {
+      validCount += 1;
+      if (peak === null || value > peak) {
+        peak = value;
+        peakIndex = index;
+      }
+    }
+    if (!hit) {
+      closeEvent();
+      return;
+    }
+    hitCount += 1;
+    if (active && !contiguous) closeEvent();
+    if (!active) active = { startIndex: index, endIndex: index, count: 0, peakIndex: index, peak: value };
+    active.endIndex = index;
+    active.count += 1;
+    if (value > active.peak) {
+      active.peak = value;
+      active.peakIndex = index;
+    }
+  });
+  closeEvent();
+
+  return {
+    samples, events, validCount, hitCount, missingCount, peak, peakIndex, missingHeights, stepSeconds,
+    unit: paired ? "s⁻¹" : "m/s",
+  };
+}
+
+export function verifyPhysics() {
+  const spec = { metric: "vector_shear", lower_m: 10, upper_m: 20, threshold: 0.5, min_samples: 1 };
+  function trial(wind, dir, overrides = {}) {
+    const settings = { ...spec, ...overrides };
+    return analyze({
+      heights: [settings.lower_m, settings.upper_m],
+      times: wind.map((_, i) => "2026-01-01 00:" + String(i * 10).padStart(2, "0") + ":00"),
+      step_sec: 600, metrics: { wind, dir },
+    }, settings);
+  }
+  const opposed = trial([[5, 5]], [[0, 180]]).samples[0];
+  const north = trial([[5, 5]], [[359, 1]]).samples[0];
+  const calm = trial([[0, 0]], [[null, null]]);
+  const gap = trial([[0, 5], [null, 5], [0, 5]], [[0, 0], [null, 0], [0, 0]]);
+  const limit = trial([[0, 1]], [[null, 0]], { upper_m: 60, threshold: 0.020 });
+  const show = value => value === null ? "缺测" : value.toFixed(5) + " s⁻¹";
+  return [
+    { name: "同速反向 · 5 m/s，层差 10 m", expected: "1.00000 s⁻¹", actual: show(opposed.value),
+      passed: Math.abs(opposed.value - 1) < 1e-10 && opposed.scalarGradient === 0 },
+    { name: "风向跨北 · 359° 到 1°", expected: "0.01745 s⁻¹", actual: show(north.value),
+      passed: north.value !== null && Math.abs(north.value - Math.sin(Math.PI / 180)) < 1e-10 },
+    { name: "两层均为静风 · 风向缺测", expected: "有效，0.00000 s⁻¹",
+      actual: (calm.validCount === 1 ? "有效，" : "无有效观测，") + show(calm.peak),
+      passed: calm.validCount === 1 && calm.peak === 0 },
+    { name: "超阈两点之间缺测一次", expected: "2 段，1 点缺测",
+      actual: gap.events.length + " 段，" + gap.missingCount + " 点缺测",
+      passed: gap.events.length === 2 && gap.events.every(event => event.count === 1) && gap.missingCount === 1 },
+    { name: "恰等阈值 · 1 m/s 差，层差 50 m", expected: "0.02000 s⁻¹，1 点命中",
+      actual: show(limit.peak) + "，" + limit.hitCount + " 点命中",
+      passed: limit.peak === 0.020 && limit.hitCount === 1 },
+  ];
+}
+
+// Include copyable JavaScript in exported apps without depending on a bundler or network imports.
+export function engineSource() {
+  return [numeric, observation, timestamp, timeOfDay, sampleInterval, vector, measure, analyze, verifyPhysics]
+    .map(fn => fn.toString()).join("\n\n");
+}
