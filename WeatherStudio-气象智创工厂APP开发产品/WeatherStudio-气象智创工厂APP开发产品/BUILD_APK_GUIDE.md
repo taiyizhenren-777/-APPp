@@ -1,90 +1,45 @@
-# 气象工作台 v3.1 — 生成 APK 完整步骤
+# 比赛用 APK 的构建、安装和首次连接
 
-## 前提条件
-- 已安装 Android Studio（https://developer.android.com/studio）
-- 你的后端已部署：https://weather-studio-342369-13-1526263202.sh.run.tcloudbase.com
-- APP 地址已自动更新为你刚才的域名 ✅
+手头已有队友提供的 APK，可以直接从第二步开始。手机上的「气象智创工厂」连接团队运行的工坊服务，首次安装的地址栏为空。
 
----
+## 1. 在电脑构建调试包
 
-## 第一步：用 Android Studio 打开项目
+在 Android Studio 选择 **File → Open**，打开本指南所在的目录。目录中应同时看到 `settings.gradle.kts`、`app/` 和 `build_apk.ps1`。安装 Android SDK Platform 35、Build Tools 和 Platform Tools，Gradle 使用 JDK 17。首次同步需要联网下载依赖。
 
-1. 打开 **Android Studio**
-2. 点击 **File → Open**
-3. 选择目录：D:\codex的子宫\WeatherStudio_App
-4. 点击 **OK**
+在这个目录的 PowerShell 终端运行下列命令。命令行构建时，让 `JAVA_HOME` 指向 JDK 17，或确认 `java -version` 输出版本为 17。
 
-> ⚠️ 首次打开会提示你是否「Trust Project」，点 **Yes**
-> ⚠️ 首次打开还会触发 Gradle Sync，需要联网下载依赖（约 2~5 分钟），请耐心等待
+```powershell
+.\build_apk.ps1 debug
+```
 
----
+构建成功后，脚本会打印 APK 的位置，通常是 `app/build/outputs/apk/debug/app-debug.apk`。依赖已缓存时可运行 `.\build_apk.ps1 debug -Offline`。首次配置 SDK、使用 IDE 菜单构建或需要团队发布签名时，见[工程与签名指南](./ANDROID_PACKAGING_GUIDE.md)。
 
-## 第二步：等待 Gradle Sync 完成
+## 2. 安装到手机
 
-左下角会显示进度条，直到出现：
-`
- BUILD SUCCESSFUL
-`
-或状态栏变成绿色 ✅
+手机需使用 Android 7.0（API 24）或以上版本。将 APK 复制到手机，在文件管理器中点开并按系统提示安装。也可以开启 USB 调试、在手机上确认电脑授权，然后用 Android SDK Platform Tools 的 `adb` 运行下列命令。
 
-如果报错，检查：
-- 网络是否正常
-- 是否需要代理（公司内部网可能需要配置）
+```powershell
+adb devices
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
 
----
+## 3. 连接本场演示的工坊
 
-## 第三步：运行/编译 Debug APK
+已有团队部署的服务时，向负责后端的队友取本场使用的 HTTPS 地址。用自己的电脑提供服务时，可用 Python 3.12 在本指南所在目录运行以下命令，并在演示期间保持终端开启。
 
-### 方式 A：直接连真机测试（推荐）
-1. 手机通过 USB 连接电脑
-2. 手机上开启「开发者模式 + USB 调试」
-3. Android Studio 右上角选择你的设备
-4. 点击绿色三角形 ▶ **Run**
+```powershell
+python -m pip install -r backend/requirements.txt
+python backend/app/server.py --host 0.0.0.0 --port 8080 --no-browser
+```
 
-APK 会自动安装到你的手机上！
+| 演示设备 | 在客户端「工坊服务器」中填写 |
+| --- | --- |
+| 真机与电脑连同一 Wi-Fi | `http://<电脑的局域网 IPv4>:8080`，将占位符改为电脑实际地址，可用 `ipconfig` 查看 |
+| Android Studio 官方模拟器 | `http://10.0.2.2:8080` |
+| 已部署的工坊 | 团队提供的完整服务根地址，保留 `https://` |
 
-### 方式 B：只生成 APK 文件（不运行）
-菜单：**Build → Build Bundle(s) / APK(s) → Build APK(s)**
+端口以启动终端实际显示的数字为准。点击「连接工坊」，客户端会检查 `/api/health`，连接成功后记住地址。首次使用可注册账号，再进入工坊。若连接失败，先在**同一台手机的浏览器**访问服务器地址加 `/api/health`。应能看到 `ok` 为 `true`，且 `data.db.ok` 为 `true`。局域网访问还需电脑防火墙允许所用端口的专用网络入站连接。
 
-等待构建完成后会弹出窗口，显示：
-`
-APK(s) generated successfully!
-`
-点击 **locate** 定位生成的 APK 文件。
+## 4. 赛前验收
 
-输出路径：pp/build/outputs/apk/debug/app-debug.apk
-
----
-
-## 第四步：把 APK 传到手机
-
-两种方式：
-
-### 方式 A：USB 传输
-直接用数据线把 pp-debug.apk 复制到手机，双击安装。
-
-### 方式 B：微信/QQ 发送
-在电脑上找到 APK 文件，用微信文件传输助手发给自己，手机端下载安装。
-
-> ⚠️ 安装时可能提示「禁止安装未知应用」，需要在手机设置 → 安全 → 允许来源未知的应用
-
----
-
-## 第五步：验证连通性
-
-安装后打开 APP：
-1. 默认地址应该是：https://weather-studio-342369-13-1526263202.sh.run.tcloudbase.com
-2. 点击「连 接」
-3. 如果看到登录/注册页面，说明连接成功 🎉
-
----
-
-## 常见问题
-
-| 问题 | 解决方案 |
-|------|----------|
-| Gradle Sync 失败 | 检查网络；如有代理需设置 Proxy |
-| 手机找不到设备 | 检查 USB 调试是否开启；换根数据线 |
-| 连接后端报错 | 确认域名能访问；检查后端是否还在运行 |
-| 安装 APK 被拒 | 手机设置 → 安全 → 允许安装未知应用 |
-| 界面空白 | 可能是后端数据库未初始化，等几秒再刷新 |
+在工坊选「矢量风切变」示例，生成后点「下载单文件 HTML」，在 Android 系统保存窗口选择文件夹。把保存的 HTML 复制到电脑并用浏览器打开，确认能看到观测时次和事件列表。若客户端提示更新 WebView，更新 Android System WebView 或 Chrome 后重试。
