@@ -1,5 +1,8 @@
 """生成器的语言约束、可执行绑定、模型修正和正常 HTTP 使用入口。"""
 import sys
+import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,6 +49,83 @@ class StudioCompilerTest(unittest.TestCase):
         self.assertEqual(self.local("阈值下调0.004 s⁻¹", raised)["spec"]["threshold"], 0.02)
         self.assertEqual(self.local("那0.030呢？", raised)["spec"]["threshold"], 0.03)
         self.assertEqual(self.local("阈值设成2.4e-2 s⁻¹", raised)["spec"]["threshold"], 0.024)
+
+    def test_combined_chinese_edits_and_dataset_date(self):
+        original = self.local()["spec"]
+        cases = [
+            ("仅保留从03:50开始、截至04:40的事件，提高阈值到0.025", "03:50", "04:40", 0.025, 1),
+            ("只看凌晨3点到5点，把阈值提高到0.030", "03:00", "05:00", 0.03, 1),
+            ("阈值降至0.015，保留连续三点", "", "", 0.015, 3),
+            ("阈值0.020，持续不少于30分钟", "", "", 0.020, 4),
+        ]
+        for prompt, start, end, value, samples in cases:
+            with self.subTest(prompt=prompt):
+                out = self.local(prompt, original)["spec"]
+                self.assertEqual((out["start_time"], out["end_time"], out["threshold"], out["min_samples"]),
+                                 (start, end, value, samples))
+        hourly = dict(BUNDLE, times=["2026-09-02 08:00:00", "2026-09-02 09:00:00", "2026-09-02 10:00:00"])
+        self.assertEqual(self.local("持续不少于30分钟", original, hourly)["spec"]["min_samples"], 2)
+        with self.assertRaisesRegex(studio.CompileError, "日期"):
+            self.local("9/1的127到142米风切变，阈值0.03")
+        switch = self.local("把风切变换成127米单层风速，阈值8 m/s", original)["spec"]
+        self.assertEqual((switch["metric"], switch["lower_m"], switch["upper_m"]), ("wind_speed", 127, None))
+
+    def test_formula_code_derives_its_ast_from_the_function(self):
+        out = self.local("以127米风速计算动压，空气密度1.225 kg/m³，阈值40 Pa")
+        spec = out["spec"]
+        self.assertEqual((spec["metric"], spec["formula_unit"], spec["formula_label"]), ("formula", "Pa", "动压"))
+        self.assertEqual(spec["expression"], ["*", ["*", ["*", 0.5, 1.225], "low"], "low"])
+        self.assertIn("return 0.5 * 1.225 * low * low;", out["source"])
+        self.assertEqual(studio.read_source(out["source"])[0], spec)
+        changed = self.local("阈值调至45 Pa", spec)
+        self.assertEqual(changed["changes"], [{"field": "threshold", "label": "阈值", "before": 40, "after": 45}])
+        self.assertEqual(changed["spec"]["expression"], spec["expression"])
+        self.assertEqual(self.local("动压阈值下调2 Pa", spec)["spec"]["threshold"], 38)
+        self.assertIn("1.2 * low", self.local("空气密度改为1.2 kg/m³", spec)["spec"]["formula"])
+        with self.assertRaisesRegex(studio.CompileError, "kg/m³"):
+            self.local("以127米风速计算动压，阈值40 Pa")
+        with self.assertRaisesRegex(studio.CompileError, "Pa"):
+            self.local("把阈值调成45 kg", spec)
+
+    def test_custom_formula_preserves_direction_units_and_operator_precedence(self):
+        result = self.local("用127到142米，指标名称为方向差值，单位m/s，"
+                            "公式 high - (low - 2)，阈值 -1 m/s，至少连续2点")
+        spec = result["spec"]
+        self.assertEqual(spec["expression"], ["-", "high", ["-", "low", 2]])
+        self.assertEqual((spec["upper_m"], spec["threshold"], spec["min_samples"]), (142, -1, 2))
+        for code in ("low ** 2", "Math.unknown(low)", "Math.sqrt(low, high)", "low[0]"):
+            with self.subTest(code=code), self.assertRaises(ValueError):
+                studio.parse_formula(code)
+        with self.assertRaises(studio.CompileError):
+            self.local("以127米计算，名称为试算，公式 low ^ 2，单位 m/s，阈值 8 m/s")
+        with self.assertRaisesRegex(ValueError, "不一致"):
+            studio.read_source(result["source"].replace("return high - (low - 2);", "return high + low;"))
+        spec_no_high = dict(spec, upper_m=None)
+        with self.assertRaisesRegex(ValueError, "两个真实高度"):
+            studio.validate_spec(spec_no_high, BUNDLE["heights"])
+
+    def test_model_can_write_a_new_operator_from_a_description(self):
+        fields = dict(title="配对风速", lower_m=127, upper_m=142, threshold=8, min_samples=1,
+                      start_time="", end_time="", metric="formula", formula_label="配对风速", formula_unit="m/s")
+        code = studio.IMPORT + "\nexport const spec = " + json.dumps(fields, ensure_ascii=False) + ";\n"
+        code += "export function metric(low, high, dz) { return Math.hypot(low, high) / Math.sqrt(2); }\n"
+        code += "export function run(bundle) { return analyze(bundle, spec, metric); }"
+        with patch("studio.agent.llm_ready", return_value=(True, "")), \
+             patch("studio.agent.call_llm", return_value={"content": code, "model": "test"}):
+            result = studio.compile_app("用127到142米，指标名为配对风速，单位m/s，"
+                                        "取两层风速的均方根，阈值8 m/s", BUNDLE)
+        self.assertEqual(result["mode"], "model")
+        self.assertEqual(result["spec"]["expression"], ["/", ["hypot", "low", "high"], ["sqrt", 2]])
+        self.assertEqual(studio.read_source(result["source"])[0], result["spec"])
+        if shutil.which("node"):
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / "package.json").write_text('{"type":"module"}', encoding="utf-8")
+                (root / "studio-engine.js").write_text("export const analyze = (b,s,m)=>m(...b);", encoding="utf-8")
+                (root / "app.js").write_text(result["source"], encoding="utf-8")
+                stdout = subprocess.check_output(["node", "--input-type=module", "-e",
+                    'import {run} from "./app.js"; console.log(run([3,4,15]));'], cwd=root, text=True)
+                self.assertAlmostEqual(float(stdout), 5 / 2**0.5)
 
     def test_switch_metric_does_not_reuse_threshold_in_another_unit(self):
         old = self.local()["spec"]
