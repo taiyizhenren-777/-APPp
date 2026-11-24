@@ -27,6 +27,7 @@ import push
 import totp
 import parsers
 import search
+import studio
 import payload as P
 import plans
 import keystore
@@ -985,6 +986,25 @@ def h_generate_meta(match, query, body, headers):
     })
 
 
+def h_studio_compile(match, query, body, headers):
+    request = body_json(body)
+    dataset_id = request.get("dataset_id")
+    row = datasets.get(dataset_id) if isinstance(dataset_id, str) else None
+    if not row:
+        raise ApiError(404, "not_found", "请选择自己账号下的廓线数据集。")
+    try:
+        bundle = datasets.load_payload(row["id"])
+    except (OSError, ValueError) as exc:
+        raise ApiError(422, "dataset_unavailable", "数据文件无法读取，请重新导入。") from exc
+    try:
+        result = studio.compile_app(request.get("prompt"), bundle, request.get("previous"))
+    except studio.CompileError as exc:
+        raise ApiError(422, exc.code, str(exc)) from exc
+    except ValueError as exc:
+        raise ApiError(422, "invalid_binding", str(exc)) from exc
+    return 200, ok(dict(result, dataset_id=row["id"], dataset_name=row["name"]))
+
+
 def h_generate(match, query, body, headers):
     request = body_json(body)
     try:
@@ -1204,6 +1224,7 @@ ROUTES = [
     ("GET", re.compile(r"/api/chat/history"), h_chat_history),
     ("GET", re.compile(r"/api/components"), h_components),
     ("GET", re.compile(r"/api/generate/meta"), h_generate_meta),
+    ("POST", re.compile(r"/api/studio/compile"), h_studio_compile),
     ("POST", re.compile(r"/api/generate"), h_generate),
     ("GET", re.compile(r"/api/apps"), h_apps_list),
     ("POST", re.compile(r"/api/apps"), h_apps_create),
