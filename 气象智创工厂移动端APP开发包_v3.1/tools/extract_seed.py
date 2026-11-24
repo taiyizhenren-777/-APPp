@@ -20,6 +20,8 @@ from datetime import datetime
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
 APP_DIR = os.path.join(PROJECT, "app")
+sys.path.insert(0, APP_DIR)
+from payload import infer_step
 DEFAULT_OUT = os.path.join(APP_DIR, "seed")
 V6 = os.path.join(os.path.dirname(PROJECT), "气象智创工坊_V6_交付包", "气象智创工坊_V6_完整交付包")
 DEFAULT_SRC = os.path.join(
@@ -124,7 +126,7 @@ def build_dbs(key: str, src: dict) -> dict:
         "date": src.get("date", ""),
         "times": times,
         "heights": heights,
-        "step_sec": 600,
+        "step_sec": infer_step(times),
         "series": {
             "temperature": src.get("temperature", []),
             "humidity": src.get("humidity", []),
@@ -152,7 +154,7 @@ def build_dbs_stats(payload: dict) -> dict:
         "cols": len(payload["heights"]),
         "time_start": times[0] if times else "",
         "time_end": times[-1] if times else "",
-        "step_sec": payload.get("step_sec", 600),
+        "step_sec": payload["step_sec"],
         "height_min": payload["heights"][0] if payload["heights"] else None,
         "height_max": payload["heights"][-1] if payload["heights"] else None,
         "wind_total": total,

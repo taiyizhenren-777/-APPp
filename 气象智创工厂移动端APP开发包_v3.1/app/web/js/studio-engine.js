@@ -29,29 +29,30 @@ function timeOfDay(value) {
 
 function sampleInterval(bundle, stamps) {
   const declared = Number(bundle.step_sec || bundle.stats?.step_sec);
-  if (declared > 0) return declared;
+  // Early built-in synthetic bundles copied the radar's 600 s interval onto hourly rows.
+  // Respect the declared cadence of instrument data even when whole samples are missing.
+  if (declared > 0 && !(bundle.origin === "builtin" && bundle.meta?.synthetic)) return declared;
   const differences = [];
   for (let i = 1; i < stamps.length; i += 1) {
     const delta = (stamps[i] - stamps[i - 1]) / 1000;
     if (delta > 0) differences.push(delta);
   }
   differences.sort((a, b) => a - b);
-  return differences.length ? differences[Math.floor((differences.length - 1) / 2)] : 0;
-}
-
-function vector(reading) {
-  if (reading.wind === 0) return [0, 0];
-  if (reading.wind === null || reading.dir === null) return null;
-  const angle = (reading.dir % 360) * Math.PI / 180;
-  return [-reading.wind * Math.sin(angle), -reading.wind * Math.cos(angle)];
+  return differences.length ? differences[Math.floor(differences.length / 2)] : declared || 0;
 }
 
 function measure(readings) {
   if (readings.length === 1) return readings[0].wind;
   const [low, high] = readings;
-  const a = vector(low);
-  const b = vector(high);
-  return a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) / (high.height - low.height) : null;
+  if (low.wind === null || high.wind === null) return null;
+  const dz = high.height - low.height;
+  if (low.wind === 0 || high.wind === 0) return Math.abs(high.wind - low.wind) / dz;
+  if (low.dir === null || high.dir === null) return null;
+  // The chord length is rotation-invariant, including exact equal-direction threshold ties.
+  const angle = Math.abs(high.dir - low.dir);
+  const halfAngle = Math.min(angle, 360 - angle) * Math.PI / 360;
+  const cross = 2 * Math.sqrt(high.wind * low.wind) * Math.sin(halfAngle);
+  return Math.hypot(high.wind - low.wind, cross) / dz;
 }
 
 // Compile an arithmetic expression once for the whole profile. Variable references
@@ -215,6 +216,6 @@ export function verifyPhysics() {
 
 // Include copyable JavaScript in exported apps without depending on a bundler or network imports.
 export function engineSource() {
-  return [numeric, observation, timestamp, timeOfDay, sampleInterval, vector, measure, compileFormula, analyze, verifyPhysics]
+  return [numeric, observation, timestamp, timeOfDay, sampleInterval, measure, compileFormula, analyze, verifyPhysics]
     .map(fn => fn.toString()).join("\n\n");
 }

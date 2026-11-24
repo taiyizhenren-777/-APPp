@@ -55,6 +55,12 @@ class StudioCompilerTest(unittest.TestCase):
         self.assertEqual((spec["metric"], spec["upper_m"], spec["threshold"]), ("wind_speed", None, 8))
         self.assertEqual(self.local("142m风速达到8m/s", None)["spec"]["lower_m"], 142)
 
+    def test_duration_uses_cadence_from_imported_csv_statistics(self):
+        dataset = dict(BUNDLE, stats={"step_sec": 3600})
+        del dataset["step_sec"]
+        spec = self.local("127米风速阈值8m/s，至少持续两小时", bundle=dataset)["spec"]
+        self.assertEqual(spec["min_samples"], 3)
+
     def test_incomplete_or_incompatible_request_never_produces_a_guess(self):
         previous = self.local()["spec"]
         for prompt, reason in [

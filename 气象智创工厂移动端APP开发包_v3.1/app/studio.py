@@ -283,7 +283,7 @@ def compile_app(prompt, bundle, previous=None):
     if previous is not None:
         validate_spec(previous)
     _verify_date(prompt, bundle.get("times", []))
-    step_seconds = bundle.get("step_sec")
+    step_seconds = bundle.get("step_sec") or bundle.get("stats", {}).get("step_sec")
     fields = _prompt_bindings(prompt, previous, step_seconds)
     ready, reason = agent.llm_ready()
     checks = []

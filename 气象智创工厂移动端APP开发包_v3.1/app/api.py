@@ -651,6 +651,7 @@ def h_dataset_detail(match, query, body, headers):
         data["metrics"] = list((payload_data.get("metrics") or {}).keys())
         data["series"] = list((payload_data.get("series") or {}).keys())
         data["layout"] = payload_data.get("layout", data.get("layout", ""))
+        data["step_sec"] = payload_data.get("step_sec", data["step_sec"])
     except (OSError, ValueError):
         data["metrics"] = []
         data["series"] = []
@@ -666,7 +667,9 @@ def h_dataset_bundle(match, query, body, headers):
         payload_data = datasets.load_payload(dataset_id)
     except (OSError, ValueError):
         raise ApiError(410, "payload_missing", "数据集文件缺失，请删除后重新导入")
-    payload_data.pop("stats", None)
+    stats = payload_data.pop("stats", {})
+    if payload_data.get("kind") == "dbs":
+        payload_data.setdefault("step_sec", stats.get("step_sec", 0))
     return 200, ok(payload_data)
 
 

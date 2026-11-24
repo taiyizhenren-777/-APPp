@@ -23,7 +23,8 @@ class StudioEngineTest(unittest.TestCase):
     def test_standalone_file(self):
         with tempfile.TemporaryDirectory(prefix="ws-standalone-") as temp:
             path = Path(temp) / "report.html"
-            subprocess.run([NODE, str(ENGINE_TEST), str(path)], check=True, capture_output=True, timeout=30)
+            formula = Path(temp) / "formula.html"
+            subprocess.run([NODE, str(ENGINE_TEST), str(path), str(formula)], check=True, capture_output=True, timeout=30)
             steps = [
                 {"label": "open", "nav": path.as_uri(), "wait": 350, "eval":
                  "({points:valid.textContent,hits:hits.textContent,events:count.textContent,"
@@ -49,6 +50,19 @@ class StudioEngineTest(unittest.TestCase):
                  "{await new Promise(r=>setTimeout(r,25));}return {points:valid.textContent,hits:hits.textContent,"
                  "source:dataset.textContent,requests:performance.getEntriesByType('resource')"
                  ".filter(x=>/^https?:/.test(x.name)).length};})()"},
+                {"label": "single", "eval":
+                 "rules.elements.metric.value='wind_speed';rules.elements.metric.dispatchEvent(new Event('change'));"
+                 "rules.elements.threshold.value='0.1';rules.requestSubmit();"
+                 "({title:document.title,code:currentCode.textContent,scope:scope.textContent,source:originalCode.textContent})"},
+                {"label": "formula", "nav": formula.as_uri(), "wait": 300, "eval":
+                 "({title:document.title,unit:thresholdUnit.textContent,source:originalCode.textContent,method:method.textContent,"
+                 "code:currentCode.textContent,negativeTicks:[...trace.querySelectorAll('text')].some(e=>+e.textContent<0),"
+                 "heightOK:[...trace.querySelectorAll('circle')].every(e=>+e.getAttribute('cy')>=11&&+e.getAttribute('cy')<=104)})"},
+                {"label": "toggleFormula", "eval":
+                 "const selectMetric=v=>{rules.elements.metric.value=v;rules.elements.metric.dispatchEvent(new Event('change'));};"
+                 "selectMetric('wind_speed');rules.requestSubmit();const singleCode=currentCode.textContent;"
+                 "selectMetric('formula');rules.elements.threshold.value='-0.4';rules.requestSubmit();"
+                 "({singleCode,title:document.title,code:currentCode.textContent,scope:scope.textContent,source:originalCode.textContent})"},
             ]
             config = {"chrome": CHROME, "port": free_port(), "steps": steps,
                       "mobile": {"width": 390, "height": 844}}
@@ -74,6 +88,21 @@ class StudioEngineTest(unittest.TestCase):
             self.assertEqual(data["replace"]["hits"], "1")
             self.assertIn("本地复核样本", data["replace"]["source"])
             self.assertEqual(data["replace"]["requests"], 0)
+            self.assertEqual(data["single"]["title"], "风速超阈复盘")
+            self.assertIn('"upper_m": null', data["single"]["code"])
+            self.assertIn("水平风速", data["single"]["scope"])
+            self.assertEqual(data["single"]["source"], "风速 < 阈值")
+            self.assertEqual(data["formula"]["title"], "层间风速差复盘")
+            self.assertEqual(data["formula"]["unit"], "m/s")
+            self.assertIn("high - low", data["formula"]["method"])
+            self.assertIn("return analyze(bundle, spec, metric)", data["formula"]["code"])
+            self.assertTrue(data["formula"]["negativeTicks"])
+            self.assertTrue(data["formula"]["heightOK"])
+            self.assertNotIn("formula_label", data["toggleFormula"]["singleCode"])
+            self.assertEqual(data["toggleFormula"]["title"], "层间风速差复盘")
+            self.assertIn("有符号风速差", data["toggleFormula"]["scope"])
+            self.assertIn("-0.4", data["toggleFormula"]["code"])
+            self.assertEqual(data["toggleFormula"]["source"], "自定义函数初版")
 
 
 if __name__ == "__main__":

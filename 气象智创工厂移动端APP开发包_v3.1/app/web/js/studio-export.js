@@ -1,10 +1,15 @@
 import { analyze, engineSource } from "./studio-engine.js";
 
-function mountReport(run, verify, spec, firstBundle, metadata) {
+function mountReport(run, verify, initialSpec, firstBundle, metadata) {
   const byId = id => document.getElementById(id);
   const form = byId("rules");
   const field = name => form.elements.namedItem(name);
   const ns = "http://www.w3.org/2000/svg";
+  const formulaSpec = initialSpec.metric === "formula" ? initialSpec : null;
+  const labels = { vector_shear: "矢量风切变", wind_speed: "水平风速", formula: formulaSpec?.formula_label };
+  const titles = { vector_shear: "风切变事件复盘", wind_speed: "风速超阈复盘", formula: formulaSpec?.title };
+  const units = { vector_shear: "s⁻¹", wind_speed: "m/s", formula: formulaSpec?.formula_unit };
+  let spec = initialSpec;
   let bundle = firstBundle;
   let datasetName = metadata.dataset_name || bundle.name || bundle.date || "随附观测";
   let result;
@@ -23,11 +28,12 @@ function mountReport(run, verify, spec, firstBundle, metadata) {
   }
 
   function quantity(value) {
-    return value == null ? "缺测" : value.toFixed(spec.metric === "vector_shear" ? 5 : 2) + " " + result.unit;
+    return value == null ? "缺测" : value.toFixed(spec.metric === "wind_speed" ? 2 : 5) + " " + result.unit;
   }
 
   function heightLabel() {
-    return spec.metric === "wind_speed" ? spec.lower_m + " m" : spec.lower_m + "–" + spec.upper_m + " m";
+    return spec.upper_m == null || spec.metric === "wind_speed"
+      ? spec.lower_m + " m" : spec.lower_m + "–" + spec.upper_m + " m";
   }
 
   function sourceLabel() {
@@ -36,12 +42,18 @@ function mountReport(run, verify, spec, firstBundle, metadata) {
     return bundle.meta?.badge || bundle.meta?.provider || bundle.meta?.source || "导入文件";
   }
 
+  function metricControls(metric) {
+    field("upper_m").disabled = metric === "wind_speed";
+    field("upper_m").required = metric === "vector_shear";
+    field("threshold").min = metric === "formula" ? "" : "0";
+    byId("thresholdUnit").textContent = units[metric];
+  }
+
   function syncForm() {
     for (const name of ["metric", "lower_m", "upper_m", "threshold", "min_samples", "start_time", "end_time"]) {
       field(name).value = spec[name] ?? "";
     }
-    field("upper_m").disabled = spec.metric === "wind_speed";
-    byId("thresholdUnit").textContent = spec.metric === "vector_shear" ? "s⁻¹" : "m/s";
+    metricControls(spec.metric);
     const list = byId("heights");
     list.replaceChildren();
     bundle.heights.forEach(value => {
@@ -97,8 +109,13 @@ function mountReport(run, verify, spec, firstBundle, metadata) {
     const first = axisValue(inWindow[0]), last = axisValue(inWindow.at(-1));
     const x = i => first === last ? (left + right) / 2 :
       left + (right - left) * (axisValue(result.samples[i]) - first) / (last - first);
-    const extent = Math.max(result.peak || 0, spec.threshold, 0.001) * 1.1;
-    const y = v => bottom - (bottom - top) * v / extent;
+    const minimum = inWindow.reduce((low, s) => s.value === null ? low : Math.min(low, s.value),
+      Math.min(0, spec.threshold));
+    const maximum = Math.max(0, result.peak ?? 0, spec.threshold);
+    const padding = (maximum - minimum || 0.001) * 0.1;
+    const yMin = minimum < 0 ? minimum - padding : 0;
+    const yMax = maximum + padding;
+    const y = v => bottom - (bottom - top) * (v - yMin) / (yMax - yMin);
     function label(value, px, py, anchor) {
       const text = svg("text", { x: px, y: py, "text-anchor": anchor, fill: "#51666a", "font-size": 11 });
       text.textContent = value;
@@ -107,7 +124,7 @@ function mountReport(run, verify, spec, firstBundle, metadata) {
     for (let i = 0; i <= 2; i += 1) {
       const h = top + (bottom - top) * i / 2;
       plot.append(svg("line", { x1: left, x2: right, y1: h, y2: h, stroke: "#d3dcd8" }));
-      label((extent * (1 - i / 2)).toFixed(spec.metric === "vector_shear" ? 3 : 1), left - 6, h + 4, "end");
+      label((yMax - (yMax - yMin) * i / 2).toFixed(spec.metric === "wind_speed" ? 1 : 3), left - 6, h + 4, "end");
     }
     const tickSamples = inWindow.length <= 2 ? inWindow
       : [inWindow[0], inWindow[Math.floor(inWindow.length / 2)], inWindow.at(-1)];
@@ -152,7 +169,7 @@ function mountReport(run, verify, spec, firstBundle, metadata) {
     document.title = spec.title || "风场观测复盘";
     byId("title").textContent = document.title;
     byId("dataset").textContent = datasetName + " · " + sourceLabel();
-    byId("scope").textContent = heightLabel() + "  /  " + (spec.start_time || "00:00") +
+    byId("scope").textContent = labels[spec.metric] + "  /  " + heightLabel() + "  /  " + (spec.start_time || "00:00") +
       "–" + (spec.end_time || "23:59") + "  /  ≥ " + spec.threshold + " " + result.unit;
     byId("valid").textContent = result.validCount + " / " + inWindow.length;
     byId("hits").textContent = result.hitCount;
@@ -189,14 +206,19 @@ function mountReport(run, verify, spec, firstBundle, metadata) {
       btn.onclick = () => updateEvidence(event.peakIndex);
       events.append(btn);
     }
-    byId("method").textContent = spec.metric === "vector_shear"
-      ? "两层水平风按气象风向转为东西、南北分量，矢量差的模除以层间距。两层均须有效，静风取零矢量。"
+    byId("method").textContent = spec.metric === "formula"
+      ? spec.formula_label + " = " + spec.formula + "（" + spec.formula_unit + "）。low、high 为下层、上层风速（m/s），dz 为层间距（m）。"
+      : spec.metric === "vector_shear"
+      ? "两层水平风按气象风向求矢量差的模，再除以层间距。两层均须有效，静风取零矢量。"
       : "使用所选实际高度的水平风速。静风按零值参与计算。";
     byId("continuity").textContent = "按未舍入值比较 ≥ " + spec.threshold + " " + result.unit +
       "。单段至少 " + spec.min_samples + " 个连续超阈点，缺测或采样时间中断时重新计段。";
     byId("sourceFile").textContent = bundle.source_file || "文件未提供原始文件名";
+    const formulaCode = spec.metric === "formula"
+      ? "export function metric(low, high, dz) {\n  return " + spec.formula + ";\n}\n\n" : "";
     byId("currentCode").textContent = "import { analyze } from './studio-engine.js';\n\nexport const spec = " +
-      JSON.stringify(spec, null, 2) + ";\n\nexport function run(bundle) {\n  return analyze(bundle, spec);\n}";
+      JSON.stringify(spec, null, 2) + ";\n\n" + formulaCode + "export function run(bundle) {\n  return analyze(bundle, spec" +
+      (formulaCode ? ", metric" : "") + ");\n}";
     if (selected === null || !result.samples[selected]?.eligible) {
       selected = longest?.peakIndex ?? result.peakIndex ?? inWindow[0]?.index ?? null;
     }
@@ -204,27 +226,34 @@ function mountReport(run, verify, spec, firstBundle, metadata) {
   }
 
   field("metric").addEventListener("change", () => {
-    const single = field("metric").value === "wind_speed";
-    field("upper_m").disabled = single;
-    byId("thresholdUnit").textContent = single ? "m/s" : "s⁻¹";
-    field("threshold").value = field("metric").value === spec.metric ? spec.threshold : single ? 8 : 0.02;
+    const metric = field("metric").value;
+    metricControls(metric);
+    const defaultThreshold = { wind_speed: 8, vector_shear: 0.02, formula: formulaSpec?.threshold };
+    field("threshold").value = metric === spec.metric ? spec.threshold : defaultThreshold[metric];
+    if (metric === "formula" && spec.metric !== metric) {
+      field("lower_m").value = formulaSpec.lower_m;
+      field("upper_m").value = formulaSpec.upper_m ?? "";
+    }
   });
   form.addEventListener("submit", event => {
     event.preventDefault();
+    const metric = field("metric").value;
     const update = {
-      metric: field("metric").value, lower_m: Number(field("lower_m").value),
-      upper_m: Number(field("upper_m").value), threshold: Number(field("threshold").value),
+      ...(metric === "formula" ? formulaSpec : {}),
+      title: spec.title === titles[spec.metric] ? titles[metric] : spec.title,
+      metric, lower_m: field("lower_m").valueAsNumber,
+      upper_m: metric === "wind_speed" || !field("upper_m").value ? null : field("upper_m").valueAsNumber,
+      threshold: field("threshold").valueAsNumber,
       min_samples: Number(field("min_samples").value), start_time: field("start_time").value,
       end_time: field("end_time").value,
     };
-    const previous = { ...spec };
-    Object.assign(spec, update);
     try {
-      result = run(bundle);
+      const next = run(bundle, update);
+      spec = update;
+      result = next;
       byId("status").textContent = "已按新条件重算";
       paint();
     } catch (err) {
-      Object.assign(spec, previous);
       byId("status").textContent = err.message;
     }
   });
@@ -234,7 +263,7 @@ function mountReport(run, verify, spec, firstBundle, metadata) {
     if (!file) return;
     try {
       const replacement = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
-      const next = run(replacement);
+      const next = run(replacement, spec);
       bundle = replacement;
       datasetName = bundle.name || file.name;
       selected = null;
@@ -295,8 +324,9 @@ function mountReport(run, verify, spec, firstBundle, metadata) {
   byId("checks").ontoggle = () => {
     if (byId("checks").open && !byId("checkRows").children.length) checkPhysics();
   };
+  if (formulaSpec) field("metric").add(new Option(formulaSpec.formula_label, "formula"));
   syncForm();
-  result = run(bundle);
+  result = run(bundle, spec);
   paint();
 }
 
@@ -305,14 +335,29 @@ function jsonScript(value) {
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }
 
+// Emit only the arithmetic operations accepted by the engine. No free-form text is
+// interpolated in the executable script (titles and source archives remain JSON).
+function formulaJavascript(node) {
+  if (Number.isFinite(node)) return String(node);
+  if (["low", "high", "dz"].includes(node)) return node;
+  const [op, ...children] = node;
+  const args = children.map(formulaJavascript);
+  if (["+", "-", "*", "/"].includes(op)) return "(" + args[0] + " " + op + " " + args[1] + ")";
+  if (op === "neg") return "(-(" + args[0] + "))";
+  if (["abs", "sqrt", "hypot", "min", "max"].includes(op)) return "Math." + op + "(" + args.join(", ") + ")";
+  throw new Error("无法导出此公式运算。");
+}
+
 export function exportHtml(bundle, spec, metadata = {}) {
-  analyze(bundle, spec);
+  const checked = analyze(bundle, spec);
+  const formulaFunction = spec.metric === "formula"
+    ? "function metric(low, high, dz) { return " + formulaJavascript(spec.expression) + "; }" : "";
   const snapshot = {
     name: bundle.name, date: bundle.date, kind: bundle.kind, origin: bundle.origin,
     meta: { badge: bundle.meta?.badge, synthetic: bundle.meta?.synthetic,
       provider: bundle.meta?.provider, source: bundle.meta?.source },
     source_file: String(bundle.source_file || "").split(/[\\/]/).pop(),
-    times: bundle.times, heights: bundle.heights, step_sec: bundle.step_sec || bundle.stats?.step_sec,
+    times: bundle.times, heights: bundle.heights, step_sec: checked.stepSeconds,
     metrics: { wind: bundle.metrics.wind, dir: bundle.metrics.dir },
   };
   const context = { dataset_name: metadata.dataset_name, mode: metadata.mode, source: metadata.source };
@@ -604,8 +649,9 @@ details h3 {
 ${engineSource()}
 ${mountReport.toString()}
 const initial = JSON.parse(document.getElementById("snapshot").textContent);
-const spec = ${jsonScript(spec)};
-function run(bundle) { return analyze(bundle, spec); }
-mountReport(run, verifyPhysics, spec, initial.bundle, initial.metadata);
+const initialSpec = ${jsonScript(spec)};
+${formulaFunction}
+function run(bundle, spec) { return analyze(bundle, spec${formulaFunction ? ", metric" : ""}); }
+mountReport(run, verifyPhysics, initialSpec, initial.bundle, initial.metadata);
 </script></body></html>`;
 }

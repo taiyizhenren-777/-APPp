@@ -45,6 +45,15 @@ assert.equal(insufficient.samples.filter(s => s.eligible).length, 6);
 const single = { metric: "wind_speed", threshold: 8 };
 assert.equal(run(day, single).hitCount, 8);
 assert.equal(run(load(1), single).hitCount, 20);
+for (const name of fs.readdirSync(new URL("../app/seed/", import.meta.url)).filter(name => name.startsWith("dbs_EXT_"))) {
+  const hourly = JSON.parse(fs.readFileSync(new URL("../app/seed/" + name, import.meta.url)));
+  const settings = { ...single, lower_m: hourly.heights[0], threshold: 0.1, min_samples: 2 };
+  assert.equal(hourly.step_sec, 3600);
+  assert.equal(hourly.stats.step_sec, 3600);
+  assert.deepEqual(run(hourly, settings).events.map(e => e.count), [24]);
+  const oldBundle = { ...hourly, step_sec: 600, stats: { step_sec: 600 } };
+  assert.deepEqual(run(oldBundle, settings).events.map(e => e.count), [24]);
+}
 assert.deepEqual(run(day, { lower_m: 128 }).missingHeights, [128]);
 assert.equal(run(day, { lower_m: 128 }).missingCount, 144);
 
@@ -64,6 +73,12 @@ assert.equal(vector.validCount, 6);
 assert.equal(vector.hitCount, 4);
 assert.equal(vector.missingCount, 2);
 assert.deepEqual(vector.samples.map(s => s.scalarGradient), [0, 0, 0, 1, null, 0, 0, 0]);
+for (const direction of [0, 4, 57, 90, 173, 240, 359, 360]) {
+  const aligned = { heights: [10, 60], times: ["00:00", "00:10", "00:20"], step_sec: 600,
+    metrics: { wind: [[4, 5], [0, 1], [4, 4.999999999]], dir: [[direction, direction], [null, direction], [direction, direction]] } };
+  const result = run(aligned, { lower_m: 10, upper_m: 60, threshold: 0.020 });
+  assert.deepEqual(result.samples.map(s => s.hit), [true, true, false]);
+}
 const checks = verifyPhysics();
 assert.equal(checks.length, 5);
 assert.ok(checks.every(check => check.passed && check.expected === check.actual));
@@ -75,9 +90,14 @@ assert.throws(() => run(fixture, { ...high, start_time: "04:30", end_time: "03:0
 assert.throws(() => run({ times: fixture.times, heights: fixture.heights }), /DBS/);
 
 if (process.argv[2]) {
-  fs.writeFileSync(process.argv[2], exportHtml(day, base, {
+  fs.writeFileSync(process.argv[2], exportHtml(day, { ...base, title: "风切变事件复盘" }, {
     dataset_name: day.name, mode: "测试生成", source: "风速 < 阈值",
   }));
+}
+if (process.argv[3]) {
+  const spec = { ...base, title: "层间风速差复盘", metric: "formula", formula_label: "有符号风速差",
+    formula_unit: "m/s", formula: "(high - low)", expression: ["-", "high", "low"], threshold: -0.25 };
+  fs.writeFileSync(process.argv[3], exportHtml(day, spec, { source: "自定义函数初版" }));
 }
 console.log("通过两天雷达数据、精确层、阈值比较、连续事件、方向、静风和缺测回归。");
 import "./test_studio_formula.mjs";
