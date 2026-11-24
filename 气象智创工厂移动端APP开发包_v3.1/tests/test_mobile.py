@@ -1,7 +1,5 @@
 import json
 import os
-import shutil
-import socket
 import subprocess
 import sys
 import unittest
@@ -11,32 +9,12 @@ sys.path.insert(0, HERE)
 
 from server_util import Server  # noqa: E402
 
-CHROME = None
-for candidate in (
-    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-):
-    if os.path.isfile(candidate):
-        CHROME = candidate
-        break
-NODE = shutil.which("node") or (
-    r"C:\Users\太白金星\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe"
-)
-if not os.path.isfile(NODE or ""):
-    NODE = None
-RUNNER = os.path.join(HERE, "cdp_runner.mjs")
+from test_ui import CHROME, NODE, RUNNER, free_port, in_page_wait  # noqa: E402
+
+WAIT_JS = in_page_wait()
 
 
-def free_port() -> int:
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    sock.close()
-    return port
-
-
-@unittest.skipUnless(CHROME and NODE, "缺少 Chrome 或 Node")
+@unittest.skipUnless(CHROME and NODE, "缺少 Edge/Chrome 或 Node")
 class MobileTest(unittest.TestCase):
     def test_mobile_layout_and_pwa(self):
         server = Server()
@@ -44,21 +22,37 @@ class MobileTest(unittest.TestCase):
             server.wait()
             steps = [
                 {"label": "mobile-home", "nav": server.base + "/?nolaunch=1#/home",
-                 "wait": 2600,
+                 "wait_for": "!!document.getElementById('bottomNav')"
+                             " && !!document.querySelector('.nav')"
+                             " && !!document.querySelector('#view .page-title')",
+                 "timeout": 30000,
                  "eval": "JSON.stringify({bottom:getComputedStyle(document.getElementById('bottomNav')).display,"
                          "nav:getComputedStyle(document.querySelector('.nav')).display,"
                          "overflow:document.documentElement.scrollWidth<=window.innerWidth+1})"},
                 {"label": "cockpit", "eval":
-                 "(async()=>{location.hash='#/cockpit';await new Promise(r=>setTimeout(r,3000));"
-                 "return JSON.stringify({canvas:document.querySelectorAll('#view canvas').length,"
-                 "active:[...document.querySelectorAll('.bottom-btn.active')].map(b=>b.dataset.path)});})()"},
+                 "(async()=>{" + WAIT_JS +
+                 "location.hash='#/cockpit';"
+                 "const canvas=await wait(()=>document.querySelectorAll('#view canvas').length>0"
+                 "&&document.querySelectorAll('#view canvas').length);"
+                 "const active=await wait(()=>[...document.querySelectorAll('.bottom-btn.active')]"
+                 ".some(b=>b.dataset.path==='/cockpit')"
+                 "&&[...document.querySelectorAll('.bottom-btn.active')].map(b=>b.dataset.path));"
+                 "return JSON.stringify({canvas,active});})()"},
             ]
             payload = {"chrome": CHROME, "port": free_port(),
                        "origin": server.base, "cookie": server.token,
                        "mobile": {"width": 390, "height": 844}, "steps": steps}
-            proc = subprocess.run([NODE, RUNNER, json.dumps(payload)],
-                                  capture_output=True, timeout=240)
-            data = json.loads(proc.stdout.decode("utf-8", "replace"))
+            try:
+                proc = subprocess.run([NODE, RUNNER, json.dumps(payload)],
+                                      capture_output=True, timeout=240)
+            except subprocess.TimeoutExpired:
+                self.fail(f"cdp_runner 超时（240s）；浏览器：{CHROME}")
+            stdout = proc.stdout.decode("utf-8", "replace")
+            self.assertTrue(stdout, f"cdp_runner 无输出：{proc.stderr.decode('utf-8', 'replace')[-2000:]}")
+            data = json.loads(stdout)
+            failed = [r for r in data.get("results", []) if not r.get("ok")]
+            self.assertEqual(failed, [], f"步骤失败：{failed}\n浏览器错误：{data.get('errors')}")
+            self.assertEqual(data.get("errors"), [], data.get("errors"))
             results = {item["label"]: item.get("value") for item in data["results"]}
             home = json.loads(results["mobile-home"])
             self.assertEqual(home["bottom"], "flex")
