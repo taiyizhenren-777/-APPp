@@ -38,7 +38,7 @@ function sampleInterval(bundle, stamps) {
     if (delta > 0) differences.push(delta);
   }
   differences.sort((a, b) => a - b);
-  return differences.length ? differences[Math.floor(differences.length / 2)] : declared || 0;
+  return differences.length ? differences[Math.floor((differences.length - 1) / 2)] : declared || 0;
 }
 
 function measure(readings) {
@@ -46,8 +46,8 @@ function measure(readings) {
   const [low, high] = readings;
   if (low.wind === null || high.wind === null) return null;
   const dz = high.height - low.height;
+  if ((low.wind !== 0 && low.dir === null) || (high.wind !== 0 && high.dir === null)) return null;
   if (low.wind === 0 || high.wind === 0) return Math.abs(high.wind - low.wind) / dz;
-  if (low.dir === null || high.dir === null) return null;
   // The chord length is rotation-invariant, including exact equal-direction threshold ties.
   const angle = Math.abs(high.dir - low.dir);
   const halfAngle = Math.min(angle, 360 - angle) * Math.PI / 360;
@@ -62,8 +62,8 @@ function compileFormula(expression) {
   const operations = {
     "+": (a, b) => a + b, "-": (a, b) => a - b, "*": (a, b) => a * b,
     "/": (a, b) => a / b, neg: a => -a, abs: a => Math.abs(a),
-    sqrt: a => Math.sqrt(a), hypot: (a, b) => Math.hypot(a, b),
-    min: (a, b) => Math.min(a, b), max: (a, b) => Math.max(a, b),
+    sqrt: a => Math.sqrt(a), hypot: (...args) => Math.hypot(...args),
+    min: (...args) => Math.min(...args), max: (...args) => Math.max(...args),
   };
   function visit(node) {
     if (Number.isFinite(node)) return () => node;
@@ -75,7 +75,10 @@ function compileFormula(expression) {
       throw new Error("指标公式含有无法计算的项。");
     }
     const operation = operations[node[0]];
-    if (node.length !== operation.length + 1) throw new Error("指标公式的运算参数数量不符。");
+    const argsCount = node.length - 1;
+    if (argsCount < 1 || (operation.length && argsCount !== operation.length)) {
+      throw new Error("指标公式的运算参数数量不符。");
+    }
     const args = node.slice(1).map(visit);
     return values => operation(...args.map(arg => arg(values)));
   }

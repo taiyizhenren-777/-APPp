@@ -51,7 +51,9 @@ export default {
 
     async function loadApp(app) {
       ui.app = app;
-      if (!app) return;
+      ui.dataset = null;
+      ui.payload = null;
+      if (!app || app.kind === "studio") return;
       const datasetId = app.dataset_id || state.bootstrap?.current_dataset?.id;
       const dataset = datasets.find((item) => item.id === datasetId)
         || datasets.find((item) => item.id === state.bootstrap?.current_dataset?.id)
@@ -86,7 +88,13 @@ export default {
       ui.el = {};
       page.appendChild(buildHead());
       if (!ui.app) {
-        page.appendChild(el("div", { class: "empty", text: "还没有生成的应用。先去 AI 生成里做一个。" }));
+        page.appendChild(el("a", { class: "btn", href: "#/studio", text: "去工坊生成第一个应用" }));
+        return;
+      }
+      if (ui.app.kind === "studio") {
+        page.appendChild(el("div", { class: "card" }, [
+          el("a", { class: "btn primary", href: "#/studio?app=" + encodeURIComponent(ui.app.id), text: "打开已保存的应用" }),
+        ]));
         return;
       }
       page.appendChild(buildKpis());
@@ -99,6 +107,10 @@ export default {
       select.addEventListener("change", async () => {
         const next = ui.apps.find((item) => item.id === select.value);
         if (!next) return;
+        if (next.kind === "studio") {
+          location.hash = "/studio?app=" + encodeURIComponent(next.id);
+          return;
+        }
         try {
           await loadApp(next);
           shell();
@@ -122,6 +134,7 @@ export default {
         el("div", {}, [
           el("h2", { class: "page-title", text: ui.app ? ui.app.name : "应用预览" }),
           el("p", { class: "page-desc", text:
+            ui.app?.kind === "studio" ? "打开保存的版本可重新计算、查看源码或下载应用。" :
             ui.dataset ? `数据集：${ui.dataset.name} · ${ui.app.components.length} 个组件 · ${ui.app.charts.length} 张图` : "" }),
         ]),
         el("div", { class: "toolbar" }, [

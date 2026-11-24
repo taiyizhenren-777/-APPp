@@ -63,7 +63,8 @@ class StudioCompilerTest(unittest.TestCase):
                 out = self.local(prompt, original)["spec"]
                 self.assertEqual((out["start_time"], out["end_time"], out["threshold"], out["min_samples"]),
                                  (start, end, value, samples))
-        hourly = dict(BUNDLE, times=["2026-09-02 08:00:00", "2026-09-02 09:00:00", "2026-09-02 10:00:00"])
+        hourly = dict(BUNDLE, origin="builtin", meta={"synthetic": True},
+                      times=["2026-09-02 08:00:00", "2026-09-02 09:00:00", "2026-09-02 10:00:00"])
         self.assertEqual(self.local("持续不少于30分钟", original, hourly)["spec"]["min_samples"], 2)
         with self.assertRaisesRegex(studio.CompileError, "日期"):
             self.local("9/1的127到142米风切变，阈值0.03")
@@ -140,6 +141,14 @@ class StudioCompilerTest(unittest.TestCase):
         del dataset["step_sec"]
         spec = self.local("127米风速阈值8m/s，至少持续两小时", bundle=dataset)["spec"]
         self.assertEqual(spec["min_samples"], 3)
+
+    def test_compound_edits_require_all_requested_restrictions(self):
+        previous = self.local()["spec"]
+        revised = self.local("阈值下降到0.018，连续三点", previous)["spec"]
+        self.assertEqual((revised["threshold"], revised["min_samples"]), (0.018, 3))
+        for prompt in ("阈值改成0.025，只看明天上午", "只保留最长的达阈事件"):
+            with self.subTest(prompt=prompt), self.assertRaises(studio.CompileError):
+                self.local(prompt, previous)
 
     def test_incomplete_or_incompatible_request_never_produces_a_guess(self):
         previous = self.local()["spec"]

@@ -233,7 +233,8 @@ async function startApp(user) {
   setUnit(state.bootstrap?.settings?.units || "ms");
   document.body.classList.remove("auth-mode");
   document.getElementById("authScreen")?.remove();
-  if (window.matchMedia && window.matchMedia("(max-width: 900px)").matches) {
+  if (!location.hash || location.hash.startsWith("#/studio") ||
+      window.matchMedia("(max-width: 900px)").matches) {
     document.getElementById("assistant")?.classList.add("collapsed");
   }
   buildNav();

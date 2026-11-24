@@ -88,6 +88,11 @@
 .st-kpis { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(115px,100%),1fr)); border: 1px solid var(--st-edge); border-radius: 7px; background: var(--st-paper); overflow: hidden; }
 .st-kpi { display: grid; gap: 5px; align-content: start; padding: 13px; border-right: 1px solid var(--st-edge); }
 .st-kpi:last-child { border: 0; }
+.studio button.st-kpi { background: #182d37; color: var(--st-ink); text-align: left; border-radius: 0; cursor: pointer; }
+.studio button.st-kpi:hover { background: #21404a; }
+.st-kpi-value { display: flex; gap: 4px; align-items: baseline; flex-wrap: wrap; }
+.st-prov,.st-head-tools,.st-chart-head-text { min-width: 0; overflow-wrap: anywhere; }
+.st-ds-select { width: 100%; }
 .st-kpi-num,.st-ev-num { font-family: var(--st-mono); font-size: clamp(20px,1.8vw,31px); letter-spacing: -.05em; }
 .st-kpi-sub { padding-left: 3px; }
 .st-kpi-delta,.st-kbd-hint,.st-keyhint,.st-lg,.st-meta-item { font-size: 11px; }

@@ -10,6 +10,7 @@ import re
 import threading
 import time
 import traceback
+from urllib.parse import urlencode
 
 import agent
 import auth
@@ -1005,7 +1006,24 @@ def h_studio_compile(match, query, body, headers):
         raise ApiError(422, exc.code, str(exc)) from exc
     except ValueError as exc:
         raise ApiError(422, "invalid_binding", str(exc)) from exc
-    return 200, ok(dict(result, dataset_id=row["id"], dataset_name=row["name"]))
+    binding = json.dumps(result["spec"], ensure_ascii=False, separators=(",", ":"))
+    return 200, ok(dict(result, dataset_id=row["id"], dataset_name=row["name"],
+                        module_url="/api/studio/module.js?" + urlencode({"spec": binding})))
+
+
+def h_studio_module(match, query, body, headers):
+    # Rebuild exclusively from validated fields and the parsed arithmetic tree. A saved
+    # module URL remains runnable across restarts without any server-side program cache.
+    try:
+        spec = json.loads(q1(query, "spec", ""))
+        studio.validate_spec(spec)
+        if spec["metric"] == "formula":
+            spec["expression"] = studio.parse_formula(spec["formula"])
+            spec["formula"] = studio.formula_text(spec["expression"])
+        source = studio.emit_source(spec).replace(studio.IMPORT, 'import { analyze } from "/js/studio-engine.js";', 1)
+    except (KeyError, ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise ApiError(422, "invalid_binding", "应用模块的指标绑定无效。") from exc
+    return 200, (source.encode("utf-8"), "text/javascript; charset=utf-8")
 
 
 def h_generate(match, query, body, headers):
@@ -1228,6 +1246,7 @@ ROUTES = [
     ("GET", re.compile(r"/api/components"), h_components),
     ("GET", re.compile(r"/api/generate/meta"), h_generate_meta),
     ("POST", re.compile(r"/api/studio/compile"), h_studio_compile),
+    ("GET", re.compile(r"/api/studio/module\.js"), h_studio_module),
     ("POST", re.compile(r"/api/generate"), h_generate),
     ("GET", re.compile(r"/api/apps"), h_apps_list),
     ("POST", re.compile(r"/api/apps"), h_apps_create),

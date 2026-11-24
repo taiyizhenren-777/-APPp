@@ -28,6 +28,8 @@ assert.deepEqual(values(["/", 1, "low"]), [0.125, 0.1, null, null]);
 assert.deepEqual(values(["sqrt", ["-", "low", 9]]), [null, 1, null, null]);
 assert.deepEqual(values(["min", ["abs", ["neg", "high"]], ["max", 3, 5]]), [5, 5, 3, null]);
 assert.equal(values(["hypot", 3, 4])[0], 5);
+assert.equal(values(["max", "high", "low", 6])[0], 8);
+assert.equal(values(["hypot", "low"])[0], 8);
 assert.throws(() => analyze(bundle, { ...spec, expression: "high" }), /上层/);
 assert.throws(() => values(["unknown", "low"]), /公式/);
 assert.throws(() => values(["sqrt", "low", "high"]), /数量/);

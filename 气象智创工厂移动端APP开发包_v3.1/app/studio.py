@@ -34,7 +34,7 @@ TIME_RANGE = re.compile(rf"{CLOCK}\s*(?:[-~～到至—]|和)\s*{CLOCK}")
 THRESHOLD_UNIT = r"(?:s\s*(?:\^?\s*[-−]\s*1)|1\s*/\s*s|/\s*s|每秒|m\s*/\s*s|米\s*[/每]\s*秒|km\s*/\s*h|公里\s*[/每]\s*小时)"
 THRESHOLD = re.compile(
     rf"(?:阈值|门槛|门限|警戒值|达到(?:或超过)?|大于(?:或|并)?等于|不低于|至少为|>=|≥|超阈值?)"
-    rf"\s*(?:从\s*{NUMBER}\s*)?(?:提高|提升|降低|调高|调低|调整|改|设|调|降|升|切换)?"
+    rf"\s*(?:从\s*{NUMBER}\s*)?(?:提高|提升|上升|降低|下降|调高|调低|调整|改|设|调|降|升|切换)?"
     rf"\s*(?:为|成|到|至|是|取|=|:)?\s*(-?{NUMBER})\s*({THRESHOLD_UNIT})?", re.I)
 VALUE_WITH_UNIT = re.compile(rf"({NUMBER})\s*({THRESHOLD_UNIT})(?![a-z0-9])", re.I)
 MIN_POINTS = re.compile(
@@ -244,6 +244,10 @@ def _formula_bindings(text, previous):
 def _prompt_bindings(prompt, previous, step_seconds):
     text = unicodedata.normalize("NFKC", prompt).replace("–", "-").replace("—", "-").replace("−", "-")
     text = re.sub(ZH_TIME + r"\s*[-~至到]\s*" + ZH_TIME, _zh_range, text)
+    if re.search(r"昨天|明天|后天|上周|下周", text):
+        raise CompileError("ambiguous_date", "请按所选观测文件给出明确日期和时段，例如 9月2日 03:00–05:00。")
+    if re.search(r"(?:只|仅)(?:看|保留|显示|要|取|选).{0,6}(?:最长|最强|最大|最短|最弱|前[一二三四五六七八九十\d])", text):
+        raise CompileError("unsupported_ranking", "当前生成全部达阈事件。复盘页会标示最长段，可点击该段查看观测。")
     if re.search(r"小于|低于|严格大于|大于(?!或?等于)|(?<!或)超过|>(?!=)|<", text.replace("不低于", "")):
         raise CompileError("unsupported_comparison", "当前复盘按“达到或超过（≥）”筛选。请确认采用这一口径并重述阈值。")
     if re.search(r"降水|降雨|湿度|气温|温度|气压|预测|反演|降雪|能见度", text):
@@ -364,6 +368,10 @@ def _verify_date(prompt, times):
 
 
 def _cadence(bundle):
+    declared = bundle.get("step_sec") or bundle.get("stats", {}).get("step_sec")
+    synthetic_builtin = bundle.get("origin") == "builtin" and bundle.get("meta", {}).get("synthetic")
+    if declared and declared > 0 and not synthetic_builtin:
+        return declared
     stamps = []
     for value in bundle.get("times", []):
         try:
@@ -371,7 +379,7 @@ def _cadence(bundle):
         except (ValueError, OverflowError, OSError):
             stamps.append(None)
     steps = sorted(b - a for a, b in zip(stamps, stamps[1:]) if a is not None and b is not None and b > a)
-    return steps[(len(steps) - 1) // 2] if steps else bundle.get("step_sec")
+    return steps[(len(steps) - 1) // 2] if steps else declared
 
 
 def validate_spec(spec, heights=None):
