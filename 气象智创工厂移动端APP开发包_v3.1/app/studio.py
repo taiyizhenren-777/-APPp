@@ -191,8 +191,8 @@ def _count(text):
     raise CompileError("invalid_count", "连续点数请使用正整数。")
 
 
-def _formula_bindings(text, previous):
-    marker = re.search(r"(?:计算公式|公式)\s*(?:设为|改为|为|是|:|=)?\s*(?=[A-Za-z0-9(.-])", text)
+def _formula_bindings(text, previous, metric_text):
+    marker = re.search(r"(?:计算公式|公式)\s*(?:设为|改为|改成|为|是|:|=)?\s*(?=[A-Za-z0-9(.-])", text)
     explicit = ""
     if marker:
         # 中文需求的下一句在公式后，保留函数调用内的逗号和未知运算符供语法检验。
@@ -204,7 +204,7 @@ def _formula_bindings(text, previous):
                      r"([A-Za-z%°][A-Za-z0-9%°·/^*-]*|[\u4e00-\u9fff]+(?:/[\u4e00-\u9fff]+)?)", text)
     fields = {}
     prior_pressure = (previous or {}).get("formula_label") == "动压"
-    if "动压" in text or ("空气密度" in text and prior_pressure):
+    if "动压" in metric_text or ("空气密度" in metric_text and prior_pressure):
         density = re.search(rf"(?:空气)?密度\s*(?:取|设为|改为|调至|为|=)?\s*({NUMBER})"
                             r"\s*(?:kg/m\^?3|千克/立方米|千克每立方米)", text, re.I)
         if not density and not explicit:
@@ -218,10 +218,15 @@ def _formula_bindings(text, previous):
                 raise CompileError("invalid_density", "动压需要正的有限空气密度，单位 kg/m³。")
             fields["formula"] = f"0.5 * {rho} * low * low"
         fields.update(formula_label="动压", formula_unit="Pa")
-    elif re.search(r"单位质量(?:的)?动能|比动能", text):
+    elif re.search(r"单位质量(?:的)?动能|比动能", metric_text):
         fields.update(formula="0.5 * low * low", formula_label="单位质量动能", formula_unit="J/kg")
-    derived = re.search(r"公式|均方根|平方|立方|开方|次方|开平方|两层(?:的)?风速(?:的)?(?:平均|差|之和|之比)|两层(?:的)?平均风速|自定义指标|新指标", text)
-    is_formula = fields or explicit or derived or (label and unit)
+    derived = re.search(r"公式(?!的?(?:阈值|门限|门槛))|均方根|平方|立方|开方|次方|自定义指标|新指标", metric_text)
+    # Wind speed may be an input to a calculation rather than the result. Leave the
+    # requested arithmetic to the model instead of binding an unrelated single layer.
+    derived_wind = ("风速" in metric_text and not re.search("切变|风矢量差|单层(?:水平)?风速", metric_text)
+                    and (PAIR.search(metric_text) or
+                         re.search(r"(?:两|双|上下)层|风速(?:来|用于)?(?:计算|求|换算|推算)", metric_text)))
+    is_formula = fields or explicit or derived or derived_wind or (label and unit)
     if not is_formula:
         return {}
     fields["metric"] = "formula"
@@ -253,12 +258,17 @@ def _prompt_bindings(prompt, previous, step_seconds):
         raise CompileError("unsupported_comparison", "当前复盘按“达到或超过（≥）”筛选。请确认采用这一口径并重述阈值。")
     if re.search(r"降水|降雨|湿度|气温|温度|气压|预测|反演|降雪|能见度|台风路径", text):
         raise CompileError("unsupported_request", "本工作台以实测风速、风向和层距为输入，可计算风速、切变和派生指标。" + EXAMPLE)
-    fields = _formula_bindings(text, previous)
-    switch = re.split(r"(?:切换|换|改)(?:成|为)", text)[-1]
-    metric_text = switch if re.search("切变|风矢量差|风速|风力", switch) else text
-    if not fields and re.search("切变|风矢量差", metric_text):
+    prior_custom = (previous or {}).get("metric") == "formula"
+    # Referring to an existing named quantity is not a request to redefine it.
+    intent = text.replace(unicodedata.normalize("NFKC", previous["formula_label"]), "") if prior_custom else text
+    targets = re.findall(r"(?:切换|换|改)(?:成|为|到)\s*([^,;。]+)", text)
+    target = next((part for part in reversed(targets) if re.search("切变|风矢量差|风速|风力|动压|动能", part)), "")
+    metric_text = target or intent
+    fields = _formula_bindings(text, previous, metric_text)
+    select_builtin = not prior_custom or target or re.search(r"单层(?:水平)?风速", metric_text)
+    if not fields and select_builtin and re.search("切变|风矢量差", metric_text):
         fields["metric"] = "vector_shear"
-    elif not fields and re.search("风速|风力", metric_text):
+    elif not fields and select_builtin and re.search("风速|风力", metric_text):
         fields["metric"] = "wind_speed"
     metric = fields.get("metric", (previous or {}).get("metric"))
     if metric != "formula" and re.search(r"(?:阈值|至少|连续)[^\d，。]{0,6}-\s*\d", text):
@@ -308,7 +318,8 @@ def _prompt_bindings(prompt, previous, step_seconds):
                                  rf"(-?{NUMBER})\s*({THRESHOLD_UNIT})?\s*(?:呢|试试)?[。?？]?\s*", text, re.I)
     delta = DELTA.search(text)
     if delta:
-        if not previous or fields.get("metric", previous["metric"]) != previous["metric"]:
+        new_formula = fields.get("metric") == "formula" and fields.get("formula") != (previous or {}).get("formula")
+        if not previous or metric != previous["metric"] or new_formula:
             raise CompileError("relative_threshold", "相对调整需要已有同指标的阈值，请先设置绝对阈值。")
         threshold = None
         direction, raw, unit = delta.groups()
@@ -325,8 +336,9 @@ def _prompt_bindings(prompt, previous, step_seconds):
     if threshold:
         unit = threshold.group(2)
         if metric == "formula":
-            declared = fields.get("formula_unit", (previous or {}).get("formula_unit"))
-            _formula_threshold_unit(unit, text[threshold.end():], declared)
+            declared = (fields.get("formula_unit") if fields.get("metric") == "formula"
+                        else (previous or {}).get("formula_unit"))
+            unit = _formula_threshold_unit(unit, text[threshold.end():], declared)
             if not declared and unit:
                 fields["formula_unit"] = unit
             fields["threshold"] = float(threshold.group(1))
@@ -352,11 +364,17 @@ def _threshold_value(value, unit, metric):
     return value / 3.6 if unit in {"km/h", "公里/小时", "公里每小时"} else value
 
 
+def _unit_key(unit):
+    return unicodedata.normalize("NFKC", unit).replace("−", "-").replace(" ", "")
+
+
 def _formula_threshold_unit(unit, tail, declared):
-    suffix = re.match(r"\s*([A-Za-z%°][A-Za-z0-9%°·/^*-]*)", tail)
-    actual = unit or (suffix.group(1) if suffix else "")
-    if declared and actual and actual != declared:
+    # The native threshold regex can match only the prefix m/s in m/s².
+    suffix = re.match(r"[A-Za-z0-9%°·/^*-]*" if unit else r"\s*[A-Za-z%°][A-Za-z0-9%°·/^*-]*", tail)
+    actual = (unit or "") + (suffix.group().strip() if suffix else "")
+    if declared and actual and _unit_key(actual) != _unit_key(declared):
         raise CompileError("wrong_unit", f"本指标阈值单位为 {declared}，请核对 {actual}。")
+    return actual
 
 
 def _verify_date(prompt, times):
@@ -441,8 +459,10 @@ def local_spec(fields, previous):
         for key in FORMULA_FIELDS:
             spec.pop(key, None)
     if previous and previous["metric"] == "formula" and fields.get("metric") == "formula":
-        if fields.get("formula_unit", previous["formula_unit"]) != previous["formula_unit"]:
+        if _unit_key(fields.get("formula_unit", previous["formula_unit"])) != _unit_key(previous["formula_unit"]):
             spec.pop("threshold", None)
+            if "formula_label" not in fields:
+                spec.pop("formula_label", None)
         if "formula_label" in fields and spec["title"] == previous["formula_label"] + "事件复盘":
             spec.pop("title")
         if "formula" not in fields and fields.get("formula_label", previous["formula_label"]) != previous["formula_label"]:
@@ -542,6 +562,9 @@ def compile_app(prompt, bundle, previous=None):
                 if previous and fields and fields.get("metric") != "formula":
                     expected = local_spec(fields, previous)
                 for key, value in expected.items():
+                    if (key == "formula_unit" and fields.get("metric") == "formula" and
+                            _unit_key(spec.get(key, "")) == _unit_key(value)):
+                        continue
                     if spec.get(key) != value:
                         label_name = LABELS.get(key) or FORMULA_FIELDS[key]
                         raise ValueError(f"{label_name}应为 {value}，模型生成了 {spec.get(key)}。")

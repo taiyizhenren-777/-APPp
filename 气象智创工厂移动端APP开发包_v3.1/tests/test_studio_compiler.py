@@ -159,6 +159,58 @@ class StudioCompilerTest(unittest.TestCase):
         self.assertEqual((spec["metric"], spec["upper_m"], spec["threshold"]), ("wind_speed", None, 8))
         self.assertEqual(self.local("142m风速达到8m/s", None)["spec"]["lower_m"], 142)
 
+    def test_named_formula_parameter_edits_preserve_both_heights_and_code(self):
+        for label, formula in [("平均风速", "(low + high) / 2"), ("配对风速", "Math.max(low, high)"),
+                               ("均方根风速", "Math.sqrt((low * low + high * high) / 2)")]:
+            with self.subTest(label=label):
+                previous = self.local(f"127到142米，名称为{label}，单位 m/s，公式 {formula}，阈值8 m/s")["spec"]
+                output = self.local(f"把{label}阈值改成 6 m/s", previous)
+                self.assertEqual(studio.read_source(output["source"])[0], dict(previous, threshold=6))
+                self.assertEqual([item["field"] for item in output["changes"]], ["threshold"])
+                self.assertEqual(self.local("把风速阈值改成6 m/s", previous)["spec"], dict(previous, threshold=6))
+        switched = self.local("切换为127米单层风速，阈值6 m/s", previous)["spec"]
+        self.assertEqual((switched["metric"], switched["upper_m"]), ("wind_speed", None))
+
+    def test_model_cannot_drop_an_existing_formula_on_a_named_threshold_edit(self):
+        previous = self.local("127到142米，名称为平均风速，单位 m/s，公式 (low + high) / 2，阈值8 m/s")["spec"]
+        expected = dict(previous, threshold=6)
+        wrong = self.local("127米风速阈值6 m/s")["source"]
+        with patch("studio.agent.llm_ready", return_value=(True, "")), patch("studio.agent.call_llm", side_effect=[
+                {"content": wrong, "model": "test"}, {"content": studio.emit_source(expected), "model": "test"}]):
+            result = studio.compile_app("把平均风速阈值改成6 m/s", BUNDLE, previous)
+        self.assertEqual(result["spec"], expected)
+        self.assertEqual([c["status"] for c in result["checks"]], ["failed", "passed", "passed"])
+
+    def test_formula_switch_uses_new_units_and_retains_units_for_plain_edits(self):
+        previous = self.local("以127米风速计算动压，空气密度1.225 kg/m³，阈值40 Pa")["spec"]
+        expected = self.local("127到142米，名称为平均风速，单位 m/s，公式 (low + high) / 2，阈值6 m/s")["spec"]
+        for wording in ("把公式改为两层风速平均", "把动压换成两层风速平均"):
+            with self.subTest(wording=wording), patch("studio.agent.llm_ready", return_value=(True, "")), \
+                    patch("studio.agent.call_llm", side_effect=[
+                        {"content": studio.emit_source(dict(expected, formula_unit="Pa")), "model": "test"},
+                        {"content": studio.emit_source(expected), "model": "test"}]):
+                result = studio.compile_app(wording + "，127到142米，阈值改为6 m/s", BUNDLE, previous)
+                self.assertEqual(result["spec"], expected)
+                self.assertEqual(result["checks"][0]["status"], "failed")
+        with self.assertRaisesRegex(studio.CompileError, "单位"):
+            self.local("把动压阈值改为6 m/s", previous)
+
+    def test_unlabelled_derived_wind_can_reach_the_model(self):
+        cases = [("求127到142米两层风速的几何平均，阈值6 m/s", "几何平均风速", "m/s", "Math.sqrt(low * high)", 142),
+                 ("用127米风速计算风功率密度，空气密度1.225 kg/m³，阈值200 W/m²",
+                  "风功率密度", "W/m²", "0.5 * 1.225 * low * low * low", None)]
+        for prompt, label, unit, formula, upper in cases:
+            with self.subTest(label=label):
+                expected = dict(metric="formula", title=label, formula_label=label, formula_unit=unit,
+                                formula=formula, expression=studio.parse_formula(formula), lower_m=127, upper_m=upper,
+                                threshold=6 if upper else 200, min_samples=1, start_time="", end_time="")
+                with patch("studio.agent.llm_ready", return_value=(True, "")), patch("studio.agent.call_llm",
+                        return_value={"content": studio.emit_source(expected), "model": "test"}):
+                    result = studio.compile_app(prompt, BUNDLE)
+                self.assertEqual(result["spec"], expected)
+                with self.assertRaisesRegex(studio.CompileError, "公式"):
+                    self.local(prompt)
+
     def test_duration_uses_cadence_from_imported_csv_statistics(self):
         dataset = dict(BUNDLE, stats={"step_sec": 3600})
         del dataset["step_sec"]
