@@ -3,7 +3,7 @@ import { state } from "../store.js";
 import { el, toast } from "../ui.js";
 import {
   buildRiskSeries, buildShearGrid, drawDualLine, drawEmpty, drawPolar,
-  drawProfile, drawRisk, drawShearMatrix, drawSpatial, drawTimeHeight, isValid,
+  drawProfile, drawRisk, drawShearMatrix, drawSpatial, drawTimeHeight, isValid, maxValid,
 } from "../charts/core.js";
 
 function nearest(values, target) {
@@ -51,7 +51,9 @@ export default {
 
     async function loadApp(app) {
       ui.app = app;
-      if (!app) return;
+      ui.dataset = null;
+      ui.payload = null;
+      if (!app || app.kind === "studio") return;
       const datasetId = app.dataset_id || state.bootstrap?.current_dataset?.id;
       const dataset = datasets.find((item) => item.id === datasetId)
         || datasets.find((item) => item.id === state.bootstrap?.current_dataset?.id)
@@ -86,7 +88,13 @@ export default {
       ui.el = {};
       page.appendChild(buildHead());
       if (!ui.app) {
-        page.appendChild(el("div", { class: "empty", text: "还没有生成的应用。先去 AI 生成里做一个。" }));
+        page.appendChild(el("a", { class: "btn", href: "#/studio", text: "去工坊生成第一个应用" }));
+        return;
+      }
+      if (ui.app.kind === "studio") {
+        page.appendChild(el("div", { class: "card" }, [
+          el("a", { class: "btn primary", href: "#/studio?app=" + encodeURIComponent(ui.app.id), text: "打开已保存的应用" }),
+        ]));
         return;
       }
       page.appendChild(buildKpis());
@@ -99,6 +107,10 @@ export default {
       select.addEventListener("change", async () => {
         const next = ui.apps.find((item) => item.id === select.value);
         if (!next) return;
+        if (next.kind === "studio") {
+          location.hash = "/studio?app=" + encodeURIComponent(next.id);
+          return;
+        }
         try {
           await loadApp(next);
           shell();
@@ -122,6 +134,7 @@ export default {
         el("div", {}, [
           el("h2", { class: "page-title", text: ui.app ? ui.app.name : "应用预览" }),
           el("p", { class: "page-desc", text:
+            ui.app?.kind === "studio" ? "打开保存的版本可重新计算、查看源码或下载应用。" :
             ui.dataset ? `数据集：${ui.dataset.name} · ${ui.app.components.length} 个组件 · ${ui.app.charts.length} 张图` : "" }),
         ]),
         el("div", { class: "toolbar" }, [
@@ -136,12 +149,14 @@ export default {
 
     function buildKpis() {
       const app = ui.app;
+      ui.el.thresholds = el("div", { class: "small" });
       return el("div", { class: "card" }, [
         el("div", { class: "toolbar", style: "justify-content:space-between" }, [
           el("div", { class: "small muted", text:
-            `场景 ${app.scenario} · 大风阈值 ${app.thresholds.wind} m/s · 切变阈值 ${app.thresholds.shear} 1/s` }),
+            `场景 ${app.scenario} · 当前时次阈值判读` }),
           el("div", { class: "toolbar" }, [ui.el.slider, ui.el.time]),
         ]),
+        ui.el.thresholds,
         el("div", { class: "chips", style: "margin-top:8px" },
           app.components.map((component) => el("span", { class: "chip2", text: component }))),
       ]);
@@ -164,6 +179,10 @@ export default {
           canvas.remove();
           card.appendChild(note);
         }
+        if (chart.type === "risk") {
+          card.appendChild(el("p", { class: "small muted",
+            text: "参考指数采用风速 20 m/s 和相邻层梯度 0.05 s⁻¹ 归一化。当前时次的自设阈值判读见页首。" }));
+        }
         grid.appendChild(card);
         ui.charts.push({ chart, canvas, note });
       }
@@ -175,9 +194,20 @@ export default {
 
     function render() {
       if (!ui.payload) return;
-      if (ui.el.time) ui.el.time.textContent = ui.payload.times[ui.idx] || "--";
+      if (ui.el.time) ui.el.time.textContent = ui.payload.times?.[ui.idx] || "--";
       const heights = ui.payload.heights || [];
       const wind = ui.payload.metrics.wind || [];
+      if (ui.el.thresholds) {
+        const limits = ui.app.thresholds || { wind: 12, shear: 0.02 };
+        const checks = [["wind", "最大风速", "m/s", maxValid(wind[ui.idx])],
+          ["shear", "相邻层最大风速梯度", "s⁻¹", maxValid(ui.shear[ui.idx])]];
+        ui.el.thresholds.textContent = checks.map(([key, label, unit, peak]) => {
+          const op = ui.app.operators?.[key] || "≥";
+          const hit = op === ">" ? peak > limits[key] : peak >= limits[key];
+          const status = peak === null ? "观测不足" : (hit ? "触发" : "未触发");
+          return `${label} ${op} ${limits[key]} ${unit}：${status}`;
+        }).join(" · ");
+      }
       for (const item of ui.charts) {
         const { chart, canvas, note } = item;
         if (chart.type === "barb") {
@@ -187,7 +217,7 @@ export default {
           });
         } else if (chart.type === "zwind") {
           drawTimeHeight(canvas, {
-            times: ui.payload.times, heights, values: ui.payload.metrics.zwind || wind,
+            times: ui.payload.times, heights, values: ui.payload.metrics.zwind || [],
             index: ui.idx, palette: "diverging", forceRange: [-4, 4],
           });
         } else if (chart.type === "temp") {
@@ -232,14 +262,15 @@ export default {
       const row = wind[ui.idx] || [];
       const heights = ui.payload.heights || [];
       if (chart.type === "power") {
-        const value = row[nearest(heights, 135)];
+        const index = nearest(heights, 135);
+        const value = row[index];
         note.textContent = isValid(value)
-          ? `135m 风速 ${value.toFixed(1)} m/s，功率密度 ${(0.5 * 1.225 * value ** 3).toFixed(0)} W/m²`
-          : "135m 无实测";
+          ? `实际层 ${heights[index]} m 风速 ${value.toFixed(1)} m/s，功率密度估算 ${(0.5 * 1.225 * value ** 3).toFixed(0)} W/m²（目标 135 m）`
+          : "参考层缺少有效风速";
       } else if (chart.type === "gust") {
         const std = ((ui.payload.metrics.std || [])[ui.idx] || []);
-        const max = Math.max(...std.filter((value) => isValid(value)), 0);
-        note.textContent = `当前帧最大脉动 ${max.toFixed(2)} m/s`;
+        const valid = std.filter(isValid);
+        note.textContent = valid.length ? `当前帧最大脉动 ${Math.max(...valid).toFixed(2)} m/s` : "本帧无有效脉动数据";
       } else if (chart.type === "fusion") {
         note.textContent = "多源融合：当前以单数据集演示，联网数据可在助手侧查询。";
       } else {

@@ -48,7 +48,14 @@ def load_payload(dataset_id: str) -> dict:
     if not os.path.isfile(path):
         raise FileNotFoundError("数据集文件不存在：%s" % dataset_id)
     with open(path, "r", encoding="utf-8") as fh:
-        return json.load(fh)
+        data = json.load(fh)
+    # Old installations seeded all profiles as 600 s, including the four hourly examples.
+    if data.get("origin") == "builtin" and data.get("meta", {}).get("synthetic"):
+        step = P.infer_step(data.get("times", []))
+        if step:
+            data["step_sec"] = step
+            data.setdefault("stats", {})["step_sec"] = step
+    return data
 
 
 def unique_name(base: str) -> str:

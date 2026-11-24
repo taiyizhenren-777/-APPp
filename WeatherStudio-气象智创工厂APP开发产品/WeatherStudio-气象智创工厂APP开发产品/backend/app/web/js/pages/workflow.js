@@ -38,6 +38,7 @@ export default {
       ui.el = {};
       page.appendChild(buildHead());
       page.appendChild(el("div", { class: "workflow-grid" }, [buildLeft(), buildRight()]));
+      updateEdgeSelectors();
     }
 
     function buildHead() {
@@ -148,7 +149,6 @@ export default {
       ui.el.result = result;
 
       setTimeout(drawGraph, 0);
-      updateEdgeSelectors();
       if (ui.result) renderResult();
       return el("div", { class: "card" }, [
         el("h3", { class: "card-title", text: "结构图" }),

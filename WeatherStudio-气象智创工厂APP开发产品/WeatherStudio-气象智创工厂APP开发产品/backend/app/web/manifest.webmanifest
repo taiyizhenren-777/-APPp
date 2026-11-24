@@ -1,7 +1,7 @@
 {
   "name": "气象工作台",
   "short_name": "气象台",
-  "description": "个人气象工作台：雷达数据、值班大屏、联网取数与 AI 助手",
+  "description": "用测风雷达观测生成、复核和导出气象应用",
   "lang": "zh-CN",
   "start_url": "/",
   "scope": "/",

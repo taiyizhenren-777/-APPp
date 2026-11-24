@@ -42,7 +42,7 @@ async function request(method, path, body, options = {}) {
 }
 
 export const get = (path) => request("GET", path);
-export const post = (path, body) => request("POST", path, body === undefined ? {} : body);
+export const post = (path, body, options) => request("POST", path, body === undefined ? {} : body, options);
 export const put = (path, body) => request("PUT", path, body === undefined ? {} : body);
 export const patch = (path, body) => request("PATCH", path, body === undefined ? {} : body);
 export const del = (path) => request("DELETE", path);
