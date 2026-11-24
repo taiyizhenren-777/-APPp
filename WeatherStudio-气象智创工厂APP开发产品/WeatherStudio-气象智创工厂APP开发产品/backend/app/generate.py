@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
 from datetime import datetime
 
 import datasets
@@ -32,6 +34,8 @@ CHART_MAP = {
     "satellite-open-fusion-engine": ("fusion", "多源融合"),
     "wind-field-3d-inversion": ("inversion", "三维风场反演"),
 }
+
+THRESHOLD_COMPONENTS = {"weather-risk-index": "wind", "wind-shear-analyzer": "shear"}
 
 PRESETS = [
     {
@@ -135,6 +139,9 @@ def component_index() -> dict:
 
 def match_preset(prompt: str) -> dict:
     text = prompt or ""
+    for preset in PRESETS:
+        if text.strip().startswith((preset["title"], preset["prompt"].rstrip("。"))):
+            return preset
     if any(word in text for word in ("港口", "岸桥", "航运", "横风")):
         return _preset("port")
     if any(word in text for word in ("风电", "轮毂", "功率", "切出")):
@@ -166,8 +173,75 @@ def _wizard(wizard_id: str):
     return None
 
 
+class UnsupportedTemplate(ValueError):
+    """模板无法实现的约束，保留原文供应用工坊使用。"""
+
+
+def template_rules(prompt, preset, wizard):
+    thresholds = dict(preset["thresholds"])
+    operators = {"wind": "≥", "shear": "≥"}
+    remaining = (prompt or "").strip()
+    phrases = [preset["prompt"].rstrip("。"), preset["title"]]
+    if wizard:
+        phrases.extend([wizard["pain"].rstrip("。"), wizard["title"]])
+    for phrase in phrases:
+        remaining = remaining.replace(phrase, "")
+    seen = set()
+    unknown = []
+    for clause in re.split(r"[，,。；;\n]+|并且|同时", remaining):
+        clause = clause.strip(" 、")
+        if not clause:
+            continue
+        if preset["id"] == "port" and re.fullmatch(r"(?:帮我)?(?:做一个|生成)?港口(?:岸桥)?(?:防风|强风)预警", clause):
+            continue
+        match = re.fullmatch(
+            r"(?:把|将)?(大风|风速|(?:垂直)?(?:风)?切变(?:率)?)\s*(?:阈值|门限)?\s*"
+            r"(设为|改为|改成|达到|为|超过|高于|大于|>=|≥|>|[=：:])?\s*"
+            r"(\d+(?:\.\d+)?|\.\d+)\s*(m\s*/\s*s|米/秒|米每秒|1\s*/\s*s|s⁻¹|s\^?-1)"
+            r"(?:\s*(?:就|时)?(?:提示|预警|告警))?", clause, re.I)
+        if match:
+            metric = "shear" if "切变" in match[1] else "wind"
+            unit_is_wind = match[4].lower().startswith(("m", "米"))
+            value = float(match[3])
+            if unit_is_wind == (metric == "wind") and metric not in seen and math.isfinite(value):
+                seen.add(metric)
+                thresholds[metric] = value
+                operators[metric] = ">" if match[2] in (">", "超过", "高于", "大于") else "≥"
+                continue
+        unknown.append(clause)
+    return thresholds, operators, unknown
+
+
+def threshold_readback(bundle, thresholds, operators):
+    """以各时次的全廓线最大风速、相邻层最大风速梯度判定。"""
+    heights = bundle.get("heights") or []
+    wind = (bundle.get("metrics") or {}).get("wind") or []
+    summary = {key: {"valid": 0, "hits": 0, "peak": None} for key in thresholds}
+    if bundle.get("kind") == "scan":
+        return summary
+    for row in wind:
+        speeds = [float(v) if not P.is_missing(v) and math.isfinite(float(v)) else None for v in row]
+        gradients = (abs(b - a) / (z2 - z1) for a, b, z1, z2 in
+                     zip(speeds, speeds[1:], heights, heights[1:])
+                     if a is not None and b is not None and z2 > z1)
+        maxima = {"wind": max((v for v in speeds if v is not None), default=None),
+                  "shear": max(gradients, default=None)}
+        for key, peak in maxima.items():
+            if peak is None:
+                continue
+            item = summary[key]
+            item["valid"] += 1
+            hit = peak > thresholds[key] if operators[key] == ">" else peak >= thresholds[key]
+            item["hits"] += int(hit)
+            if item["peak"] is None or peak > item["peak"]:
+                item["peak"] = peak
+    return summary
+
+
 def build_app(preset_id: str | None = None, wizard_id: str | None = None,
-              prompt: str | None = None, dataset_id: str | None = None) -> dict:
+              prompt: str | None = None, dataset_id: str | None = None, *, strict=False) -> dict:
+    if prompt is not None and not isinstance(prompt, str):
+        raise ValueError("需求须为文本")
     wizard = _wizard(wizard_id) if wizard_id else None
     if wizard:
         preset = _preset(wizard["preset"])
@@ -178,7 +252,14 @@ def build_app(preset_id: str | None = None, wizard_id: str | None = None,
     else:
         preset = PRESETS[0]
 
+    if (preset_id and not wizard and preset_id != preset["id"]) or (wizard_id and not wizard):
+        raise ValueError("找不到所选场景模板或向导")
+    thresholds, operators, unknown = template_rules(prompt, preset, wizard)
+    if unknown and strict:
+        raise UnsupportedTemplate("模板未覆盖「%s」。可修改需求或带到应用工坊。" % "；".join(unknown))
     dataset = datasets.get(dataset_id) if dataset_id else datasets.current()
+    if dataset_id and not dataset:
+        raise ValueError("找不到所选数据集")
     components = list(preset["components"])
     index = component_index()
     missing = [item for item in components if item not in index]
@@ -199,6 +280,10 @@ def build_app(preset_id: str | None = None, wizard_id: str | None = None,
         {"from": "n%d" % (position + 1), "to": "n%d" % (position + 2)}
         for position in range(len(nodes) - 1)
     ]
+    for node in nodes:
+        key = THRESHOLD_COMPONENTS.get(node["component"])
+        if key:
+            node["params"] = {"threshold": thresholds[key], "operator": operators[key]}
 
     name = (wizard["title"] if wizard else preset["title"])
     app = {
@@ -211,36 +296,47 @@ def build_app(preset_id: str | None = None, wizard_id: str | None = None,
         "dataset_name": dataset["name"] if dataset else "",
         "components": components,
         "charts": charts,
-        "thresholds": dict(preset["thresholds"]),
+        "thresholds": thresholds,
+        "operators": operators,
+        "unsupported": unknown,
         "workflow": {"nodes": nodes, "edges": edges},
         "created_at": db.now(),
     }
+    validate_workflow(app["workflow"])
+    if dataset:
+        try:
+            bundle = datasets.load_payload(dataset["id"])
+        except (OSError, ValueError):
+            raise ValueError("数据集文件无法读取，请重新导入或切换数据集") from None
+        app["threshold_check"] = threshold_readback(bundle, thresholds, operators)
     return app
 
 
 def describe_steps(app: dict) -> list:
     dataset = app.get("dataset_name") or "未选择数据集"
+    operators = app.get("operators") or {"wind": "≥", "shear": "≥"}
     return [
         {"index": 1, "title": STEPS[0], "status": "done",
          "detail": "识别为「%s」场景，需求长度 %d 字" % (app["name"], len(app.get("prompt") or ""))},
-        {"index": 2, "title": STEPS[1], "status": "done",
+        {"index": 2, "title": STEPS[1], "status": "done" if app.get("dataset_id") else "skipped",
          "detail": "使用数据集：%s" % dataset},
         {"index": 3, "title": STEPS[2], "status": "done",
          "detail": "匹配 %d 个组件" % len(app["components"])},
-        {"index": 4, "title": STEPS[3], "status": "done",
-         "detail": "绑定 %s" % (dataset if app.get("dataset_id") else "内置示例")},
+        {"index": 4, "title": STEPS[3], "status": "done" if app.get("dataset_id") else "skipped",
+         "detail": dataset},
         {"index": 5, "title": STEPS[4], "status": "done",
          "detail": "%d 个节点、%d 条连线" % (len(app["workflow"]["nodes"]), len(app["workflow"]["edges"]))},
         {"index": 6, "title": STEPS[5], "status": "done",
-         "detail": "大风 %.0f m/s、切变 %.3f 1/s" % (app["thresholds"]["wind"], app["thresholds"]["shear"])},
+         "detail": "风速 %s %g m/s，相邻层风速梯度 %s %g s⁻¹" % (
+             operators["wind"], app["thresholds"]["wind"], operators["shear"], app["thresholds"]["shear"])},
         {"index": 7, "title": STEPS[6], "status": "done",
          "detail": "生成 %d 张图表配置" % len(app["charts"])},
         {"index": 8, "title": STEPS[7], "status": "done",
-         "detail": "组件/数据/字段检查通过"},
+         "detail": "已验证组件编号、节点、连线和无环拓扑"},
         {"index": 9, "title": STEPS[8], "status": "skipped",
-         "detail": "未发现需要修复的问题"},
-        {"index": 10, "title": STEPS[9], "status": "done",
-         "detail": "预览沙盒可运行"},
+         "detail": "本次模板编排未执行自动修复"},
+        {"index": 10, "title": STEPS[9], "status": "done" if app.get("threshold_check") else "skipped",
+         "detail": "按绑定数据核算风速与相邻层梯度，可用时次与命中数见下方" if app.get("threshold_check") else "缺少数据集"},
         {"index": 11, "title": STEPS[10], "status": "done",
          "detail": "应用配置已生成"},
         {"index": 12, "title": STEPS[11], "status": "done",
@@ -296,7 +392,7 @@ def validate_workflow(dsl: dict) -> list:
     return order
 
 
-def component_result(component: str, payload_data: dict | None) -> dict:
+def component_result(component: str, payload_data: dict | None, params=None) -> dict:
     if not payload_data:
         return {"status": "empty", "message": "没有可用数据集"}
     kind = payload_data.get("kind")
@@ -311,32 +407,29 @@ def component_result(component: str, payload_data: dict | None) -> dict:
         wind = metrics.get("wind") or []
         total = sum(len(row) for row in wind)
         missing = sum(1 for row in wind for value in row if P.is_missing(value))
-        return {"status": "ok", "missing_rate": round(missing / total, 4) if total else 0.0}
+        return {"status": "ok" if total > missing else "empty",
+                "missing_rate": round(missing / total, 4) if total else None}
     if component == "radar-signal-quality":
         rates = payload_data.get("obtainRates") or []
         values = [float(value) for value in rates if not P.is_missing(value)]
         return {"status": "ok", "mean_obtain_rate": round(sum(values) / len(values), 2) if values else None}
-    if component == "wind-shear-analyzer":
-        shear = 0.0
-        wind = metrics.get("wind") or []
-        for row in wind:
-            for index in range(len(row) - 1):
-                if index >= len(heights) - 1:
-                    break
-                if P.is_missing(row[index]) or P.is_missing(row[index + 1]):
-                    continue
-                dz = heights[index + 1] - heights[index]
-                if dz:
-                    shear = max(shear, abs(row[index + 1] - row[index]) / dz)
-        return {"status": "ok", "max_shear": round(shear, 4)}
-    if component == "weather-risk-index":
-        wind = metrics.get("wind") or []
-        peak = 0.0
-        for row in wind:
-            for value in row:
-                if not P.is_missing(value):
-                    peak = max(peak, float(value))
-        return {"status": "ok", "max_wind": round(peak, 1)}
+    if component in THRESHOLD_COMPONENTS:
+        key = THRESHOLD_COMPONENTS[component]
+        thresholds = dict(PRESETS[0]["thresholds"])
+        operators = {"wind": "≥", "shear": "≥"}
+        if params:
+            if not isinstance(params, dict):
+                raise ValueError("阈值节点参数格式错误")
+            value = params.get("threshold", thresholds[key])
+            operator = params.get("operator", "≥")
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0 or operator not in ("≥", ">"):
+                raise ValueError("阈值需为非负有限数，比较符可用 ≥ 或 >")
+            thresholds[key], operators[key] = value, operator
+        check = threshold_readback(payload_data, thresholds, operators)[key]
+        peak = check["peak"]
+        return {"status": "ok" if peak is not None else "empty", "threshold": thresholds[key],
+                "operator": operators[key], "valid": check["valid"], "hits": check["hits"],
+                "max_" + key: round(peak, 4 if key == "shear" else 1) if peak is not None else None}
     if component == "wind-power-port-dispatch":
         return {"status": "ok", "note": "按 135m 风速计算功率密度"}
     if component == "turbulence-gust-analyzer":
@@ -363,7 +456,7 @@ def run_workflow(dsl: dict, dataset_id: str | None = None) -> dict:
         node = nodes[node_id]
         outputs[node_id] = {
             "component": node["component"],
-            "result": component_result(node["component"], payload_data),
+            "result": component_result(node["component"], payload_data, node.get("params")),
         }
     return {
         "order": order,

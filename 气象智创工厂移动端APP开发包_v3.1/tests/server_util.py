@@ -32,10 +32,15 @@ class Server:
         if database_url:
             command += ["--database-url", database_url]
         child_env = os.environ.copy()
+        child_env.setdefault("PYTHONIOENCODING", "utf-8")
         child_env.update(env or {})
-        self.proc = subprocess.Popen(
-            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env,
-        )
+        # Long browser flows produce more request logs than an unread OS pipe can hold.
+        self.log = tempfile.TemporaryFile()
+        try:
+            self.proc = subprocess.Popen(command, stdout=self.log, stderr=subprocess.STDOUT, env=child_env)
+        except OSError:
+            self.log.close()
+            raise
 
     @property
     def base(self) -> str:
@@ -125,7 +130,8 @@ class Server:
         last = None
         while time.time() < deadline:
             if self.proc.poll() is not None:
-                out = self.proc.stdout.read().decode("utf-8", "replace")
+                self.log.seek(0)
+                out = self.log.read().decode("utf-8", "replace")
                 raise RuntimeError("server exited early:\n" + out)
             try:
                 status, payload, _cookie = self._request("GET", "/api/health", auth=False)
@@ -165,7 +171,5 @@ class Server:
                 self.proc.wait(timeout=8)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
-        try:
-            self.proc.stdout.close()
-        except OSError:
-            pass
+                self.proc.wait()
+        self.log.close()

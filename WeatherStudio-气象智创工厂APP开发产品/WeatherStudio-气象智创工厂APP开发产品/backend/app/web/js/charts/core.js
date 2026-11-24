@@ -415,30 +415,6 @@ export function drawRisk(canvas, { times, risk, index = 0, height = 180 }) {
     const x = xFor(i);
     const y = yFor(value);
     if (!started) {
-      ctx.moveTo(x, m.t + ph);
-      ctx.lineTo(x, y);
-      started = true;
-    } else {
-      ctx.lineTo(x, y);
-    }
-  });
-  if (started) {
-    ctx.lineTo(xFor(risk.length - 1), m.t + ph);
-    ctx.closePath();
-    ctx.fillStyle = "rgba(56,189,248,.15)";
-    ctx.fill();
-  }
-
-  ctx.beginPath();
-  started = false;
-  risk.forEach((value, i) => {
-    if (!isValid(value)) {
-      started = false;
-      return;
-    }
-    const x = xFor(i);
-    const y = yFor(value);
-    if (!started) {
       ctx.moveTo(x, y);
       started = true;
     } else {
@@ -459,9 +435,8 @@ export function drawRisk(canvas, { times, risk, index = 0, height = 180 }) {
   ctx.setLineDash([]);
 
   const current = risk[index];
-  if (isValid(current)) {
-    label(ctx, `当前 ${Math.round(current)}`, m.l + pw - 6, m.t + 10, "right", "#e2ecf9", 11);
-  }
+  label(ctx, isValid(current) ? `当前 ${Math.round(current)}` : "当前证据不足",
+    m.l + pw - 6, m.t + 10, "right", "#e2ecf9", 11);
 }
 
 export function drawPolar(canvas, { azimuths, gates, values, height = 260, title = "" }) {
@@ -576,23 +551,23 @@ export function buildShearGrid(values, heights) {
   return grid;
 }
 
-export function buildRiskSeries(values, shear, heights) {
-  const risk = [];
-  for (let t = 0; t < values.length; t += 1) {
-    const row = values[t] || [];
-    let maxWind = 0;
-    for (const value of row) {
-      if (isValid(value) && value > maxWind) maxWind = value;
-    }
-    let maxShear = 0;
-    for (const value of (shear[t] || [])) {
-      if (isValid(value) && value > maxShear) maxShear = value;
-    }
+export function maxValid(values) {
+  let max = null;
+  for (const value of values || []) {
+    if (isValid(value) && (max === null || value > max)) max = value;
+  }
+  return max;
+}
+
+export function buildRiskSeries(values, shear) {
+  return values.map((row, t) => {
+    const maxWind = maxValid(row);
+    const maxShear = maxValid(shear[t]);
+    if (maxWind === null || maxShear === null) return null;
     const windPart = Math.min(1, maxWind / 20) * 55;
     const shearPart = Math.min(1, maxShear / 0.05) * 45;
-    risk.push(Math.round(windPart + shearPart));
-  }
-  return risk;
+    return Math.round(windPart + shearPart);
+  });
 }
 export function drawLayeredField(canvas, { times, heights, values, index = 0, height = 340 }) {
   const { ctx, w, h } = fitCanvas(canvas, height);
@@ -780,8 +755,12 @@ export function drawProfile(canvas, { heights, values, height = 300, title = "�
   values.forEach((value, index) => {
     if (!isValid(value)) return;
     max = Math.max(max, value);
-    points.push({ value, height: heights[index] });
+    points.push({ value, height: heights[index], layer: index });
   });
+  if (!points.length) {
+    drawEmpty(canvas, "本帧无有效风速观测", height);
+    return;
+  }
   max = Math.max(1, Math.ceil(max / 5) * 5);
   const hMin = heights[0];
   const hMax = heights[heights.length - 1];
@@ -802,7 +781,8 @@ export function drawProfile(canvas, { heights, values, height = 300, title = "�
   points.forEach((point, index) => {
     const x = xFor(point.value);
     const y = yFor(point.height);
-    if (index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    if (index && point.layer === points[index - 1].layer + 1) ctx.lineTo(x, y);
+    else ctx.moveTo(x, y);
   });
   ctx.stroke();
   ctx.fillStyle = "rgba(56,189,248,.5)";

@@ -439,7 +439,8 @@ def _columns(conn: Connection, table: str) -> set:
         rows = conn.execute("PRAGMA table_info(%s)" % table).fetchall()
         return {row["name"] for row in rows}
     rows = conn.execute(
-        "SELECT column_name FROM information_schema.columns WHERE table_name = ?", (table,)
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_schema = current_schema() AND table_name = ?", (table,)
     ).fetchall()
     return {row["column_name"] for row in rows}
 
@@ -503,7 +504,9 @@ def _existing_tables(conn: Connection) -> set:
     if conn.kind == "sqlite":
         rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         return {row["name"] for row in rows}
-    rows = conn.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='public'").fetchall()
+    rows = conn.execute(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()"
+    ).fetchall()
     return {row["table_name"] for row in rows}
 
 

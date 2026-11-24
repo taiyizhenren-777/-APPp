@@ -36,7 +36,6 @@ if not defined PY (
   exit /b 1
 )
 
-"%PY%" %PYARGS% tools\ensure_deps.py
 "%PY%" %PYARGS% app\server.py %*
 if errorlevel 1 (
   echo.

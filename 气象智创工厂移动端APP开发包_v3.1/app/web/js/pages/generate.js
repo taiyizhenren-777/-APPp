@@ -3,7 +3,7 @@ import { state } from "../store.js";
 import { el, toast } from "../ui.js";
 
 export default {
-  title: "AI 生成",
+  title: "场景模板",
   async mount(root) {
     const page = el("div", { class: "page" });
     root.appendChild(page);
@@ -38,12 +38,13 @@ export default {
     function buildHead() {
       return el("div", { class: "page-head" }, [
         el("div", {}, [
-          el("h2", { class: "page-title", text: "AI 应用生成" }),
+          el("h2", { class: "page-title", text: "场景模板生成" }),
           el("p", { class: "page-desc", text:
-            "选一个场景或直接描述需求，走 12 步生成可运行的小应用。当前数据集：" +
+            "选用预设组件，调整风速或相邻层风速梯度阈值。当前数据集：" +
             (dataset ? dataset.name : "未选择") }),
         ]),
         el("div", { class: "toolbar" }, [
+          el("a", { class: "btn", href: "#/studio", text: "应用工坊 · 自定义指标" }),
           el("a", { class: "btn", href: "#/components", text: "组件库" }),
           el("a", { class: "btn", href: "#/preview", text: "应用预览" }),
         ]),
@@ -55,6 +56,9 @@ export default {
         el("button", {
           class: `preset-card ${ui.preset === preset.id ? "active" : ""}`,
           onclick: () => {
+            if (ui.busy) return;
+            ui.app = null;
+            ui.steps = [];
             ui.preset = preset.id;
             ui.wizard = null;
             promptInput.value = preset.prompt;
@@ -66,7 +70,7 @@ export default {
         ])));
 
       const promptInput = el("textarea", { class: "input", rows: "3",
-        placeholder: "例如：帮我做一个港口岸桥防风预警，风速超过 15 m/s 就提示" });
+        placeholder: "例如：港口强风预警，风速超过 15 m/s，切变阈值 0.02 s⁻¹" });
       ui.el.prompt = promptInput;
       if (ui.preset) {
         const selected = ui.meta.presets.find((item) => item.id === ui.preset);
@@ -77,6 +81,9 @@ export default {
         el("button", {
           class: `wiz-card ${ui.wizard === wizard.id ? "active" : ""}`,
           onclick: () => {
+            if (ui.busy) return;
+            ui.app = null;
+            ui.steps = [];
             ui.wizard = wizard.id;
             ui.preset = null;
             promptInput.value = wizard.pain;
@@ -100,7 +107,7 @@ export default {
         promptInput,
         el("div", { class: "toolbar", style: "margin-top:10px" }, [
           generateBtn,
-          el("span", { class: "small muted", text: "生成只读本地数据，不会联网。" }),
+          el("span", { class: "small muted", text: "可在模板描述后追加「风速达到 12 m/s，切变阈值 0.02 s⁻¹」。" }),
         ]),
       ]);
     }
@@ -136,7 +143,13 @@ export default {
     async function runGenerate(button) {
       if (ui.busy) return;
       ui.busy = true;
+      ui.app = null;
+      ui.savedId = null;
+      ui.steps = [];
+      ui.el.steps.replaceChildren();
+      ui.el.result.replaceChildren();
       button.disabled = true;
+      ui.el.prompt.disabled = true;
       button.textContent = "生成中…";
       try {
         const result = await api.post("/api/generate", {
@@ -148,25 +161,22 @@ export default {
         ui.app = result.app;
         ui.savedId = null;
         ui.steps = result.steps;
-        await animateSteps(result.steps);
+        ui.el.steps.replaceChildren(...result.steps.map(stepRow));
         renderResult();
         toast("生成完成", "ok");
       } catch (err) {
+        if (err.code === "studio_required") {
+          const params = new URLSearchParams({ prompt: ui.el.prompt.value.trim() });
+          if (dataset) params.set("dataset", dataset.id);
+          ui.el.result.replaceChildren(el("p", { text: err.message }),
+            el("a", { class: "btn primary", href: "#/studio?" + params, text: "带着这段需求打开应用工坊" }));
+        }
         toast(err.message, "error", 5000);
       } finally {
         ui.busy = false;
         button.disabled = false;
+        ui.el.prompt.disabled = false;
         button.textContent = "生成应用";
-      }
-    }
-
-    async function animateSteps(steps) {
-      const box = ui.el.steps;
-      box.innerHTML = "";
-      for (const step of steps) {
-        box.appendChild(stepRow(step));
-        box.scrollTop = box.scrollHeight;
-        await new Promise((resolve) => setTimeout(resolve, 90));
       }
     }
 
@@ -184,7 +194,15 @@ export default {
       result.appendChild(el("div", { class: "chips" },
         app.components.map((component) => el("span", { class: "chip2", text: component }))));
       result.appendChild(el("div", { class: "small muted", style: "margin-top:8px",
-        text: `数据集：${app.dataset_name || "未绑定"} · 阈值：大风 ${app.thresholds.wind} m/s，切变 ${app.thresholds.shear} 1/s · 图表 ${app.charts.length} 张` }));
+        text: `数据集：${app.dataset_name || "未绑定"} · 图表 ${app.charts.length} 张` }));
+      if (app.threshold_check) {
+        for (const [key, label, unit] of [["wind", "全廓线最大风速", "m/s"], ["shear", "相邻层最大风速梯度", "s⁻¹"]]) {
+          const check = app.threshold_check[key];
+          const outcome = check.valid ? `命中 ${check.hits} / ${check.valid} 个有效时次` : "没有可判定的廓线时次";
+          result.appendChild(el("p", { class: "small threshold-readback",
+            text: `${label} ${app.operators[key]} ${app.thresholds[key]} ${unit} · ${outcome}` }));
+        }
+      }
 
       const actions = el("div", { class: "toolbar", style: "margin-top:12px" });
       actions.appendChild(el("button", {

@@ -71,7 +71,7 @@ PROVIDERS = [
     },
     {
         "id": "ollama",
-        "name": "本地 Ollama",
+        "name": "本地模型（Ollama / llama.cpp）",
         "base": "http://127.0.0.1:11434/v1",
         "path": "/chat/completions",
         "model": "qwen2.5:7b",

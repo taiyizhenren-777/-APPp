@@ -1,0 +1,95 @@
+"""从 390 px 工坊入口生成、修改、保存并重新打开一个雷达复盘应用。"""
+
+import json
+import subprocess
+import unittest
+
+from server_util import Server
+import test_ui_flows as ui
+
+
+# 每一步均走界面控件。重开会重新挂载工坊，按需重新查询 DOM。
+PAGE = """
+const item = name => document.querySelector('[data-testid="studio-' + name + '"]');
+const text = name => item(name)?.textContent.trim() || '';
+const wait = async (label, ready) => {
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    if (ready()) return;
+    await new Promise(resolve => setTimeout(resolve, 80));
+  }
+  throw Error(label + '，' + location.hash + '，' + (text('error') || text('fatal') || text('result-meta')));
+};
+const submit = async (prompt, version) => {
+  item('prompt').value = prompt;
+  item('prompt').dispatchEvent(new Event('input', {bubbles: true}));
+  item('compile').click();
+  await wait('等待版本 ' + version, () => text('spec-version').startsWith(version + ' ') && !item('compile').disabled);
+};
+const summary = () => {
+  const value = name => item('kpi-' + name).querySelector('.st-kpi-num').textContent.trim();
+  return {dataset: item('dataset').selectedOptions[0].textContent, datasetId: item('dataset').value,
+          version: text('spec-version').split(' ')[0], threshold: text('spec-threshold'),
+          valid: value('coverage'), hits: Number(value('hits')), events: Number(value('events'))};
+};
+"""
+
+
+def page_step(label, body):
+    return {"label": label, "eval": "(async () => {" + PAGE + body + "})()", "timeout": 45000}
+
+
+@unittest.skipUnless(ui.CHROME and ui.NODE, "需要 Chrome/Edge 与 Node")
+class StudioUiTest(unittest.TestCase):
+    def test_revise_save_and_reopen_at_390px(self):
+        server = Server()
+        self.addCleanup(server.stop)
+        server.wait()
+        steps = [
+            {"label": "进入工坊", "nav": server.base + "/#/studio",
+             "wait_for": """document.querySelector('[data-testid="studio-page"][aria-busy="false"]') &&
+                            document.querySelector('[data-testid="studio-dataset-meta"]')?.textContent.includes('144')""",
+             "timeout": 45000},
+            page_step("生成 0.020", """
+              await submit('分析127米到142米的矢量风切变，阈值0.020 s⁻¹，至少连续1点，全天。', 'v1');
+              return summary();
+            """),
+            page_step("追问 0.030", """
+              await submit('只把阈值调至0.030 s⁻¹，保留其他条件。', 'v2');
+              return summary();
+            """),
+            page_step("保存并打开版本", """
+              await wait('保存按钮未启用', () => !item('save').disabled);
+              item('save').click();
+              await wait('未出现已保存应用的入口', () => item('reopen') && !item('reopen').hidden);
+              const before = item('page');
+              item('reopen').click();
+              await wait('保存版本未恢复', () => before !== item('page') && !item('reopen')?.hidden &&
+                         item('page')?.getAttribute('aria-busy') === 'false' && text('spec-version').startsWith('v2 '));
+              await document.fonts.ready;
+              await wait('等待启动画面和保存提示收起', () => !document.querySelector('#launchScreen, #toast.show'));
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+              return {...summary(), hash: location.hash, viewport: document.documentElement.clientWidth,
+                      content: document.documentElement.scrollWidth};
+            """),
+        ]
+        config = {"chrome": ui.CHROME, "port": ui.free_port(), "origin": server.base,
+                  "cookie": server.token, "mobile": {"width": 390, "height": 844}, "steps": steps}
+        result = subprocess.run([ui.NODE, ui.RUNNER, json.dumps(config)], capture_output=True, timeout=240)
+        self.assertTrue(result.stdout, result.stderr.decode("utf-8", "replace"))
+        report = json.loads(result.stdout)
+        self.assertTrue(report["ok"], json.dumps(report, ensure_ascii=False, indent=2))
+        first, revised, saved = [step["value"] for step in report["results"][1:]]
+        self.assertIn("2026-09-02", first["dataset"])
+        self.assertEqual((first["valid"], first["hits"], first["events"]), ("144/144", 26, 15))
+        self.assertEqual((revised["valid"], revised["hits"], revised["events"]), ("144/144", 0, 0))
+        self.assertIn("0.03", revised["threshold"])
+        self.assertEqual(revised["datasetId"], first["datasetId"])
+        self.assertEqual({key: saved[key] for key in revised}, revised)
+        self.assertRegex(saved["hash"], r"^#/studio\?app=.+")
+        self.assertEqual(saved["viewport"], 390)
+        self.assertEqual(saved["content"], saved["viewport"], "重开已保存的应用后出现水平溢出")
+
+
+if __name__ == "__main__":
+    unittest.main()

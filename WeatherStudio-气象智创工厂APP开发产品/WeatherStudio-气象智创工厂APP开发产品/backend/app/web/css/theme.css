@@ -354,7 +354,10 @@ canvas { image-rendering: auto; }
   }
   .brand-sub, .nav, .nav-group { display: none; }
   .brand-name { font-size: 13px; letter-spacing: 1.2px; }
-  .top-actions { margin-left: auto; gap: 6px; }
+  .brand { min-width: 0; gap: 6px; flex-shrink: 0; }
+  .top-actions { margin-left: auto; min-width: 0; gap: 4px; }
+  .top-actions .chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #btnUser { max-width: 7em; }
   #btnCurrentDataset, #btnBackup { display: none; }
   .chip { padding: 4px 8px; font-size: 10px; }
 
@@ -409,8 +412,8 @@ canvas { image-rendering: auto; }
   }
   .bottom-nav::-webkit-scrollbar { display: none; }
   .bottom-btn {
-    flex: 0 0 auto;
-    min-width: 58px;
+    flex: 1 1 0;
+    min-width: 0;
     border: 0;
     background: transparent;
     color: #6f8a92;
@@ -423,6 +426,11 @@ canvas { image-rendering: auto; }
   .bottom-btn.active { color: var(--accent); border-top-color: var(--accent); }
   .bottom-btn span { display: block; font-size: 14px; margin-bottom: 1px; }
 }
+.mobile-route-menu { color: var(--text); width: min(92vw,410px); padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.mobile-route-menu::backdrop { background: rgb(0 0 0 / 60%); }
+.mobile-menu-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.mobile-route-menu nav { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+.mobile-route-menu a { padding: 11px 7px; min-height: 44px; text-decoration: none; color: var(--text); background: var(--panel2); border: 1px solid var(--line); }
 
 @media (prefers-reduced-motion: reduce) {
   .launch-sweep, .launch-glow, .launch-rings i { animation: none; }

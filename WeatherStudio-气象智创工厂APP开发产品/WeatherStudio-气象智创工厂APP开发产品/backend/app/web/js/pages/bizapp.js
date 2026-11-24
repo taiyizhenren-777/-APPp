@@ -1,8 +1,9 @@
 import * as api from "../api.js";
 import { state } from "../store.js";
 import { el, toast, openModal } from "../ui.js";
+import { focusAssistant } from "../assistant.js";
 import {
-  isValid, buildRiskSeries, buildShearGrid, drawLayeredField, drawSpatial, drawTrack,
+  isValid, maxValid, buildRiskSeries, buildShearGrid, drawLayeredField, drawSpatial, drawTrack, drawEmpty,
 } from "../charts/core.js";
 
 const SCENARIOS = {
@@ -30,14 +31,6 @@ function nearest(values, target) {
   return best;
 }
 
-function maxOf(values) {
-  let max = -Infinity;
-  for (const value of values || []) {
-    if (isValid(value) && value > max) max = value;
-  }
-  return max;
-}
-
 function riskColor(risk) {
   if (!isValid(risk)) return "#1e293b";
   if (risk >= 70) return "rgba(248,113,113,.85)";
@@ -58,7 +51,7 @@ export default {
       scan: null,
       scanPayload: null,
       idx: 0,
-      scenario: (ctx && ctx.params && ctx.params.scenario) || "lowalt",
+      scenario: Object.hasOwn(SCENARIOS, ctx?.params?.scenario) ? ctx.params.scenario : "lowalt",
       rules: {
         lowalt: { wind: SCENARIOS.lowalt.wind, shear: SCENARIOS.lowalt.shear },
         port: { wind: SCENARIOS.port.wind, shear: SCENARIOS.port.shear },
@@ -85,14 +78,23 @@ export default {
       return () => {};
     }
 
-    const currentId = state.bootstrap?.current_dataset?.id;
-    const main = dbsList.find((item) => item.id === currentId) || dbsList[0];
+    const requested = ctx?.params?.dataset;
+    const currentId = requested || state.bootstrap?.current_dataset?.id;
+    const main = dbsList.find((item) => item.id === currentId) || (!requested && dbsList[0]);
 
     try {
+      if (!main) throw new Error("计划引用的数据集已不可用");
       ui.payload = await api.get(`/api/datasets/${main.id}/bundle`);
       ui.dataset = main;
+      ui.heightIndex = nearest(ui.payload.heights, 127);
+      ui.height = ui.payload.heights[ui.heightIndex];
       ui.shear = buildShearGrid(ui.payload.metrics.wind, ui.payload.heights);
       ui.risk = buildRiskSeries(ui.payload.metrics.wind, ui.shear, ui.payload.heights);
+      if (requested) {
+        const frame = Number(ctx.params.frame);
+        if (!Number.isInteger(frame) || frame < 0 || frame >= ui.payload.times.length) throw new Error("引用的时次已不可用");
+        ui.idx = frame;
+      }
       if (ui.scans.length) {
         ui.scan = ui.scans[0];
         ui.scanPayload = await api.get(`/api/datasets/${ui.scan.id}/bundle`);
@@ -114,13 +116,13 @@ export default {
       const shearRow = (ui.shear || [])[index] || [];
       const stdRow = (payload.metrics.std || [])[index] || [];
       const dirRow = (payload.metrics.dir || [])[index] || [];
-      const h127 = nearest(heights, 127);
+      const h127 = ui.heightIndex;
       const h135 = nearest(heights, 135);
       const wind127 = windRow[h127];
       const wind135 = windRow[h135];
-      const windMax = maxOf(windRow);
-      const shearMax = maxOf(shearRow);
-      const stdMax = maxOf(stdRow);
+      const windMax = maxValid(windRow);
+      const shearMax = maxValid(shearRow);
+      const stdMax = maxValid(stdRow);
       const dir127 = dirRow[h127];
       const series = payload.series || {};
       const temp = (series.temperature || [])[index];
@@ -134,7 +136,7 @@ export default {
         alerts.push({ type: "大风", value: windMax, threshold: rule.wind, unit: "m/s" });
       }
       if (shearMax >= rule.shear) {
-        alerts.push({ type: "垂直风切变", value: shearMax, threshold: rule.shear, unit: "1/s" });
+        alerts.push({ type: "风速垂直梯度", value: shearMax, threshold: rule.shear, unit: "1/s" });
       }
       if (stdMax >= RULE_GUST) {
         alerts.push({ type: "阵风脉动", value: stdMax, threshold: RULE_GUST, unit: "m/s" });
@@ -142,7 +144,8 @@ export default {
       return {
         index, time: (payload.times || [])[index] || "",
         wind127, wind135, windMax, shearMax, stdMax, dir127,
-        temp, hum, pressure, risk, rule, alerts,
+        temp, hum, pressure, risk, rule, alerts, stdMax,
+        validLevels: windRow.filter(isValid).length,
       };
     }
 
@@ -180,15 +183,16 @@ export default {
           el("p", { class: "page-desc", text:
             `场景：${SCENARIOS[ui.scenario].label} · 数据集：${ui.dataset.name} · 帧 ${ui.idx + 1}/${ui.payload.times.length}` }),
         ]),
-        el("div", { class: "toolbar" }, [buttons, play, brief]),
+        el("div", { class: "toolbar" }, [buttons, play, brief,
+          el("button", { class: "btn", text: "问这一帧", onclick: focusAssistant })]),
       ]);
     }
 
     function buildKpis() {
       const nodes = [
-        kpi("起降安全指数", "safe"),
-        kpi("127m 风速", "wind"),
-        kpi("最大垂直切变", "shear"),
+        kpi("有效风速层", "coverage"),
+        kpi(`${ui.height} m 风速`, "wind"),
+        kpi("最大风速垂直梯度", "shear"),
         kpi("风险等级", "level"),
         kpi("当前告警", "alerts"),
       ];
@@ -217,7 +221,7 @@ export default {
       ui.el.f2 = f2;
 
       const elements = el("div", { class: "elements" });
-      const keys = ["温度", "湿度", "气压", "风速(127m)", "风向(127m)", "能见度"];
+      const keys = ["温度", "湿度", "气压", `风速 (${ui.height} m)`, `风向 (${ui.height} m)`, "能见度"];
       ui.el.elements = keys.map((label) => {
         const value = el("div", { class: "element-value", text: "--" });
         elements.appendChild(el("div", { class: "element" }, [
@@ -233,11 +237,11 @@ export default {
         ]),
         el("div", { class: "biz-side" }, [
           el("div", { class: "card" }, [
-            el("h3", { class: "card-title", text: "F2 走廊航迹回放（0–28km）" }),
+            el("h3", { class: "card-title", text: "F2 走廊航迹示意（0–28 km）" }),
             f2,
           ]),
           el("div", { class: "card" }, [
-            el("h3", { class: "card-title", text: "F3 实况与要素面板" }),
+            el("h3", { class: "card-title", text: "F3 所选时次的气象要素" }),
             elements,
           ]),
         ]),
@@ -249,8 +253,8 @@ export default {
       ui.el.strip = strip;
       return el("div", { class: "card" }, [
         el("div", { class: "card-head" }, [
-          el("h3", { class: "card-title", text: "F5 全天 144 帧起降与作业安全窗口（点击任意格跳转）" }),
-          el("span", { class: "small muted", text: "绿=低风险 · 黄=关注 · 红=高风险" }),
+          el("h3", { class: "card-title", text: `F5 风况回放 · ${ui.payload.times.length} 个时次` }),
+          el("span", { class: "small muted", text: "点选时次 · 绿/黄/红为经验等级 · 灰为数据不足" }),
         ]),
         strip,
       ]);
@@ -279,7 +283,7 @@ export default {
 
       const rules = el("div", { class: "rules" }, [
         ruleRow("大风阈值", windSlider, windLabel),
-        ruleRow("切变阈值", shearSlider, shearLabel),
+        ruleRow("风速梯度阈值", shearSlider, shearLabel),
         ruleRow("阵风脉动阈值", el("span", { class: "mono small", text: `${RULE_GUST} m/s` }), el("span")),
         el("div", { class: "small muted", text: "规则公开：超过阈值即进入告警列表，阈值改动立即重算。" }),
       ]);
@@ -316,15 +320,17 @@ export default {
 
     function refresh() {
       const data = stats();
-      const safe = isValid(data.risk) ? Math.max(0, 100 - data.risk) : null;
-      setKpi("safe", safe == null ? "--" : String(safe),
-        safe == null ? "" : (safe >= 70 ? "适航条件较好" : (safe >= 40 ? "需谨慎" : "不建议起降")));
-      setKpi("wind", fmt(data.wind127) + " m/s", `最大 ${fmt(data.windMax)} m/s · 风向 ${fmt(data.dir127, 0)}°`);
-      setKpi("shear", data.shearMax > -Infinity ? data.shearMax.toFixed(4) + " 1/s" : "--",
+      if (page.isConnected) state.observation = {
+        page: "/bizapp", dataset_id: ui.dataset.id, frame: ui.idx, height: ui.height, time: data.time,
+      };
+      setKpi("coverage", `${data.validLevels} / ${ui.payload.heights.length}`, "当前时次 · 高度层");
+      setKpi("wind", isValid(data.wind127) ? fmt(data.wind127) + " m/s" : "缺测",
+        `目标 127 m · 本帧廓线最大 ${fmt(data.windMax)} m/s`);
+      setKpi("shear", isValid(data.shearMax) ? data.shearMax.toFixed(4) + " 1/s" : "数据不足",
         `阈值 ${data.rule.shear.toFixed(3)} 1/s`);
-      setKpi("level", data.risk >= 70 ? "高" : (data.risk >= 40 ? "中" : "低"),
-        `风险指数 ${isValid(data.risk) ? data.risk : "--"} / 100`);
-      setKpi("alerts", String(data.alerts.length), data.alerts.length ? "见下方列表" : "当前帧无告警");
+      setKpi("level", !isValid(data.risk) ? "无法判定" : data.risk >= 70 ? "高" : data.risk >= 40 ? "中" : "低",
+        isValid(data.risk) ? `经验指数 ${data.risk} / 100` : "需要有效风速及相邻层梯度");
+      setKpi("alerts", String(data.alerts.length), "仅计可计算的超阈项");
 
       ui.el.elements[0].textContent = isValid(data.temp) ? `${fmt(data.temp)} °C` : "--";
       ui.el.elements[1].textContent = isValid(data.hum) ? `${fmt(data.hum, 0)} %` : "--";
@@ -334,7 +340,7 @@ export default {
       ui.el.elements[5].textContent = "无实测（不推算）";
 
       ui.el.elements[5].style.color = "#8fa3bf";
-      ui.el.kpi_level.value.style.color = data.risk >= 70 ? "#f87171" : (data.risk >= 40 ? "#fbbf24" : "#34d399");
+      ui.el.kpi_level.value.style.color = !isValid(data.risk) ? "#8fa3bf" : data.risk >= 70 ? "#f87171" : (data.risk >= 40 ? "#fbbf24" : "#34d399");
 
       renderAlerts(data.alerts, data);
       renderStrip();
@@ -342,10 +348,11 @@ export default {
         times: ui.payload.times, heights: ui.payload.heights,
         values: ui.payload.metrics.wind, index: ui.idx,
       });
-      drawTrack(ui.el.f2, {
-        index: ui.idx, frames: ui.payload.times.length,
-        speed: isValid(data.wind135) ? data.wind135 : 8,
-      });
+      if (isValid(data.wind135)) {
+        drawTrack(ui.el.f2, { index: ui.idx, frames: ui.payload.times.length, speed: data.wind135 });
+      } else {
+        drawEmpty(ui.el.f2, "该时次缺少有效风速", 200);
+      }
       renderSpatial();
       const headDesc = page.querySelector(".page-desc");
       if (headDesc) {
@@ -365,7 +372,9 @@ export default {
       const list = ui.el.alerts;
       list.innerHTML = "";
       if (!alerts.length) {
-        list.appendChild(el("div", { class: "empty", text: "当前帧没有超阈值项。" }));
+        list.appendChild(el("div", { class: "empty", text:
+          !isValid(data.windMax) ? "风速缺测，无法判定风况。"
+            : "本帧已有数据中未发现超阈值项。缺测指标不参与判定。" }));
         return;
       }
       for (const alert of alerts) {
@@ -380,7 +389,7 @@ export default {
                 await api.post("/api/plans", {
                   title: `跟进${alert.type}告警（${fmt(alert.value)}${alert.unit}）`,
                   link_page: "/bizapp",
-                  link_params: { scenario: ui.scenario },
+                  link_params: { scenario: ui.scenario, dataset: ui.dataset.id, frame: data.index },
                 });
                 toast("已加入今日计划", "ok");
               } catch (err) {
@@ -398,7 +407,7 @@ export default {
       (ui.risk || []).forEach((risk, index) => {
         const cell = el("div", {
           class: `window-cell ${index === ui.idx ? "current" : ""}`,
-          title: `${ui.payload.times[index]} · 风险 ${risk}`,
+          title: `${ui.payload.times[index]} · ${isValid(risk) ? "经验指数 " + risk : "证据不足"}`,
         });
         cell.style.background = riskColor(risk);
         cell.addEventListener("click", () => {
@@ -423,14 +432,16 @@ export default {
     }
 
     function buildAdvice(data) {
+      if (!isValid(data.windMax)) return "本帧风速全部缺测，无法判定。请查看相邻时次或补充观测。";
       if (ui.scenario === "port") {
         return data.windMax >= data.rule.wind
-          ? `当前近地层最大风速 ${fmt(data.windMax)} m/s，超过岸桥作业阈值 ${data.rule.wind} m/s，建议暂停高空作业并加固设备。`
-          : `当前近地层最大风速 ${fmt(data.windMax)} m/s，低于岸桥作业阈值 ${data.rule.wind} m/s，可正常作业，注意阵风。`;
+          ? `本帧有效层最大风速 ${fmt(data.windMax)} m/s，达到配置阈值 ${data.rule.wind} m/s，请结合实际作业高度复核。`
+          : `本帧有效层最大风速 ${fmt(data.windMax)} m/s，低于所设风速阈值 ${data.rule.wind} m/s。`;
       }
+      if (!isValid(data.shearMax)) return "缺少有效的相邻高度配对，无法判断风速垂直梯度。";
       return data.shearMax >= data.rule.shear
-        ? `当前最大垂直切变 ${data.shearMax.toFixed(4)} 1/s，超过阈值 ${data.rule.shear}，低空起降需谨慎。`
-        : `当前最大垂直切变 ${data.shearMax.toFixed(4)} 1/s，低于阈值 ${data.rule.shear}，起降窗口正常。`;
+        ? `本帧最大风速垂直梯度 ${data.shearMax.toFixed(4)} 1/s，达到阈值 ${data.rule.shear} 1/s，建议复核对应高度层。`
+        : `有效配对的最大风速垂直梯度 ${data.shearMax.toFixed(4)} 1/s，低于所设阈值 ${data.rule.shear} 1/s。`;
     }
 
     function openBriefing() {
@@ -444,17 +455,18 @@ export default {
         `温度：${isValid(data.temp) ? fmt(data.temp) + " °C" : "无实测"}`,
         `湿度：${isValid(data.hum) ? fmt(data.hum, 0) + " %" : "无实测"}`,
         `气压：${isValid(data.pressure) ? fmt(data.pressure, 1) + " hPa" : "无实测"}`,
-        `127m 风速：${isValid(data.wind127) ? fmt(data.wind127) + " m/s" : "无实测"}`,
-        `127m 风向：${isValid(data.dir127) ? fmt(data.dir127, 0) + "°" : "无实测"}`,
+        `取值高度：${ui.height} m（目标 127 m） · 风速有效层 ${data.validLevels}/${ui.payload.heights.length}`,
+        `${ui.height} m 风速：${isValid(data.wind127) ? fmt(data.wind127) + " m/s" : "缺测"}`,
+        `${ui.height} m 风向：${isValid(data.dir127) ? fmt(data.dir127, 0) + "°" : "缺测"}`,
         `能见度：无实测（不推算）`,
         `最大风速：${fmt(data.windMax)} m/s`,
-        `最大垂直切变：${data.shearMax.toFixed(4)} 1/s（阈值 ${data.rule.shear}）`,
-        `风险指数：${isValid(data.risk) ? data.risk : "--"} / 100`,
+        `最大风速垂直梯度：${isValid(data.shearMax) ? data.shearMax.toFixed(4) + " 1/s" : "有效层对不足"}（阈值 ${data.rule.shear} 1/s）`,
+        `经验风险指数：${isValid(data.risk) ? data.risk + " / 100" : "证据不足，无法判定"}`,
         "",
         `告警 ${data.alerts.length} 条：`,
         ...(data.alerts.length
           ? data.alerts.map((alert) => `· ${alert.type}：${alert.unit === "1/s" ? alert.value.toFixed(4) : fmt(alert.value)} ${alert.unit}（阈值 ${alert.threshold}）`)
-          : ["· 无"]),
+          : ["· 在可计算的指标中未发现超阈值项"]),
         "",
         `建议：${ui.advice}`,
       ].join("\n");
@@ -516,6 +528,7 @@ export default {
     refresh();
 
     return () => {
+      if (state.observation?.page === "/bizapp") state.observation = null;
       if (ui.timer) clearInterval(ui.timer);
       const modalRoot = document.getElementById("modalRoot");
       if (modalRoot) modalRoot.innerHTML = "";

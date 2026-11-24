@@ -70,7 +70,17 @@ class ExtractTest(unittest.TestCase):
             with open(os.path.join(tmp, "manifest.json"), encoding="utf-8") as fh:
                 manifest = json.load(fh)
             self.assertEqual(len(manifest["datasets"]), 12)
-            self.assertTrue(os.path.isfile(os.path.join(tmp, "dbs_2026-09-01.json")))
+            for day in ("2026-09-01", "2026-09-02"):
+                filename = "dbs_" + day + ".json"
+                with open(os.path.join(tmp, filename), encoding="utf-8") as fh:
+                    rebuilt = json.load(fh)
+                with open(os.path.join(PROJECT, "app", "seed", filename), encoding="utf-8") as fh:
+                    shipped = json.load(fh)
+                for field in ("times", "heights"):
+                    self.assertTrue(rebuilt[field] == shipped[field], f"{day} {field}")
+                for metric in ("wind", "dir"):
+                    self.assertTrue(rebuilt["metrics"][metric] == shipped["metrics"][metric],
+                                    f"{day} {metric} differs from the original radar payload")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

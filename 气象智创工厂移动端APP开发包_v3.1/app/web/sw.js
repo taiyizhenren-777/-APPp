@@ -1,8 +1,9 @@
-const CACHE = "weather-studio-v3.1.0";
+const CACHE = "weather-studio-competition-1";
 const ASSETS = [
   "/",
   "/css/app.css",
   "/css/theme.css",
+  "/css/studio.css",
   "/js/app.js",
   "/js/api.js",
   "/js/assistant.js",
@@ -10,6 +11,14 @@ const ASSETS = [
   "/js/router.js",
   "/js/routes.js",
   "/js/store.js",
+  "/js/studio-engine.js",
+  "/js/studio-curtain.js",
+  "/js/studio-export.js",
+  "/js/studio-verification.js",
+  "/js/pages/studio.js",
+  "/js/prefs.js",
+  "/js/charts/wind3d.js",
+  "/js/pages/docs.js",
   "/js/ui.js",
   "/js/charts/core.js",
   "/js/pages/home.js",

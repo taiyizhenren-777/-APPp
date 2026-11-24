@@ -10,6 +10,7 @@ import re
 import threading
 import time
 import traceback
+from urllib.parse import urlencode
 
 import agent
 import auth
@@ -27,6 +28,7 @@ import push
 import totp
 import parsers
 import search
+import studio
 import payload as P
 import plans
 import keystore
@@ -461,7 +463,16 @@ def h_agent_chat(match, query, body, headers):
         raise ApiError(400, "too_long", "消息不能超过 2000 字")
     page = str(request.get("page") or "")
     dataset_id = request.get("dataset_id")
-    result = agent.chat(message, page=page, dataset_id=dataset_id)
+    selection = request.get("selection")
+    if selection is not None:
+        if (not isinstance(selection, dict) or not isinstance(dataset_id, str)
+                or type(selection.get("frame")) is not int
+                or type(selection.get("height")) not in (int, float)):
+            raise ApiError(400, "invalid_selection", "选中观测需要数据集、时次和实际高度")
+    try:
+        result = agent.chat(message, page=page, dataset_id=dataset_id, selection=selection)
+    except ValueError as exc:
+        raise ApiError(400, "invalid_selection", str(exc))
     return 200, ok(result)
 
 
@@ -641,6 +652,7 @@ def h_dataset_detail(match, query, body, headers):
         data["metrics"] = list((payload_data.get("metrics") or {}).keys())
         data["series"] = list((payload_data.get("series") or {}).keys())
         data["layout"] = payload_data.get("layout", data.get("layout", ""))
+        data["step_sec"] = payload_data.get("step_sec", data["step_sec"])
     except (OSError, ValueError):
         data["metrics"] = []
         data["series"] = []
@@ -656,7 +668,9 @@ def h_dataset_bundle(match, query, body, headers):
         payload_data = datasets.load_payload(dataset_id)
     except (OSError, ValueError):
         raise ApiError(410, "payload_missing", "数据集文件缺失，请删除后重新导入")
-    payload_data.pop("stats", None)
+    stats = payload_data.pop("stats", {})
+    if payload_data.get("kind") == "dbs":
+        payload_data.setdefault("step_sec", stats.get("step_sec", 0))
     return 200, ok(payload_data)
 
 
@@ -976,6 +990,42 @@ def h_generate_meta(match, query, body, headers):
     })
 
 
+def h_studio_compile(match, query, body, headers):
+    request = body_json(body)
+    dataset_id = request.get("dataset_id")
+    row = datasets.get(dataset_id) if isinstance(dataset_id, str) else None
+    if not row:
+        raise ApiError(404, "not_found", "请选择自己账号下的廓线数据集。")
+    try:
+        bundle = datasets.load_payload(row["id"])
+    except (OSError, ValueError) as exc:
+        raise ApiError(422, "dataset_unavailable", "数据文件无法读取，请重新导入。") from exc
+    try:
+        result = studio.compile_app(request.get("prompt"), bundle, request.get("previous"))
+    except studio.CompileError as exc:
+        raise ApiError(422, exc.code, str(exc)) from exc
+    except ValueError as exc:
+        raise ApiError(422, "invalid_binding", str(exc)) from exc
+    binding = json.dumps(result["spec"], ensure_ascii=False, separators=(",", ":"))
+    return 200, ok(dict(result, dataset_id=row["id"], dataset_name=row["name"],
+                        module_url="/api/studio/module.js?" + urlencode({"spec": binding})))
+
+
+def h_studio_module(match, query, body, headers):
+    # Rebuild exclusively from validated fields and the parsed arithmetic tree. A saved
+    # module URL remains runnable across restarts without any server-side program cache.
+    try:
+        spec = json.loads(q1(query, "spec", ""))
+        studio.validate_spec(spec)
+        if spec["metric"] == "formula":
+            spec["expression"] = studio.parse_formula(spec["formula"])
+            spec["formula"] = studio.formula_text(spec["expression"])
+        source = studio.emit_source(spec).replace(studio.IMPORT, 'import { analyze } from "/js/studio-engine.js";', 1)
+    except (KeyError, ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise ApiError(422, "invalid_binding", "应用模块的指标绑定无效。") from exc
+    return 200, (source.encode("utf-8"), "text/javascript; charset=utf-8")
+
+
 def h_generate(match, query, body, headers):
     request = body_json(body)
     try:
@@ -984,7 +1034,10 @@ def h_generate(match, query, body, headers):
             wizard_id=request.get("wizard_id"),
             prompt=request.get("prompt"),
             dataset_id=request.get("dataset_id"),
+            strict=True,
         )
+    except generate.UnsupportedTemplate as exc:
+        raise ApiError(400, "studio_required", str(exc))
     except ValueError as exc:
         raise ApiError(400, "generate_failed", str(exc))
     return 200, ok({"app": app, "steps": generate.describe_steps(app)})
@@ -1195,6 +1248,8 @@ ROUTES = [
     ("GET", re.compile(r"/api/chat/history"), h_chat_history),
     ("GET", re.compile(r"/api/components"), h_components),
     ("GET", re.compile(r"/api/generate/meta"), h_generate_meta),
+    ("POST", re.compile(r"/api/studio/compile"), h_studio_compile),
+    ("GET", re.compile(r"/api/studio/module\.js"), h_studio_module),
     ("POST", re.compile(r"/api/generate"), h_generate),
     ("GET", re.compile(r"/api/apps"), h_apps_list),
     ("POST", re.compile(r"/api/apps"), h_apps_create),

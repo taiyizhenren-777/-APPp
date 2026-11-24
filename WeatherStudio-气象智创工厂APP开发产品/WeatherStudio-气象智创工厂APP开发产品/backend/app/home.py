@@ -28,33 +28,56 @@ def _near(heights, target, tolerance=25):
     return position if abs(heights[position] - target) <= tolerance else None
 
 
-def latest_stats(payload: dict) -> dict | None:
+def latest_stats(payload: dict, frame: int | None = None, height=None) -> dict | None:
     kind = payload.get("kind")
     times = payload.get("times") or []
-    index = max(0, len(times) - 1)
+    index = max(0, len(times) - 1) if frame is None else frame
+    if frame is not None and not 0 <= frame < len(times):
+        raise ValueError("该时次已不在数据集中，请重新选择")
     if kind == "dbs":
         wind = (payload.get("metrics") or {}).get("wind") or []
         dirs = (payload.get("metrics") or {}).get("dir") or []
         heights = payload.get("heights") or []
         if not wind or not heights:
             return None
-        row = wind[index]
+        row = wind[index] if index < len(wind) else []
+        directions = dirs[index] if index < len(dirs) else []
+        def reading(values, position):
+            value = values[position] if position < len(values) else None
+            return None if P.is_missing(value) else float(value)
+
         valid = [float(v) for v in row if not P.is_missing(v)]
         stats = {
             "time": times[index] if times else "",
             "wind_max": round(max(valid), 1) if valid else None,
             "wind_mean": round(sum(valid) / len(valid), 1) if valid else None,
+            "valid_levels": len(valid),
+            "total_levels": len(heights),
         }
         for target, tolerance in ((127, 25), (135, 25), (10, 3)):
             position = _near(heights, target, tolerance)
             if position is None:
                 continue
-            value = row[position]
-            stats["wind_%d" % target] = None if P.is_missing(value) else round(float(value), 1)
+            value = reading(row, position)
+            stats["wind_%d" % target] = None if value is None else round(value, 1)
+            stats["height_%d" % target] = heights[position]
         dir_position = _near(heights, 127, 25)
-        if dirs and dirs[index] and dir_position is not None:
-            value = dirs[index][dir_position]
-            stats["dir_127"] = None if P.is_missing(value) else round(float(value), 1)
+        if dir_position is not None:
+            stats["dir_127"] = reading(directions, dir_position)
+        if height is not None:
+            if height not in heights:
+                raise ValueError("该高度已不在数据集中，请重新选择")
+            position = heights.index(height)
+            stats["selected_height"] = height
+            stats["selected_wind"] = reading(row, position)
+            stats["selected_direction"] = reading(directions, position)
+            if position + 1 < len(heights):
+                above = reading(row, position + 1)
+                dz = heights[position + 1] - height
+                stats["next_height"] = heights[position + 1]
+                stats["speed_gradient"] = (abs(above - stats["selected_wind"]) / dz
+                                           if above is not None and stats["selected_wind"] is not None and dz > 0
+                                           else None)
         return stats
     if kind == "scan":
         wind = (payload.get("metrics") or {}).get("wind") or []
@@ -79,7 +102,8 @@ def scenario_cards(stats: dict | None) -> list[dict]:
             wind_135 = stats.get("wind_135")
             wind_max = stats.get("wind_max")
             if scene["key"] == "lowalt":
-                card["metric"] = "127m %s m/s" % wind_127 if wind_127 is not None else "127m 无实测"
+                card["metric"] = ("%g m · %s m/s" % (stats["height_127"], wind_127)
+                                  if wind_127 is not None else "127 m 附近无有效值")
                 card["level"] = _level(wind_127, 8, 12)
             elif scene["key"] == "port":
                 card["metric"] = "最大 %s m/s" % wind_max if wind_max is not None else "无实测"
@@ -88,7 +112,8 @@ def scenario_cards(stats: dict | None) -> list[dict]:
                 power = None
                 if wind_135 is not None:
                     power = round(0.5 * 1.225 * (wind_135 ** 3))
-                card["metric"] = "135m 功率密度 %s W/m²" % power if power else "135m 无实测"
+                card["metric"] = ("%g m 功率密度估算 %s W/m²" % (stats["height_135"], power)
+                                  if power is not None else "135 m 附近无有效值")
                 card["level"] = _level(wind_135, 8, 12)
             else:
                 card["metric"] = "最大 %s m/s" % wind_max if wind_max is not None else "无实测"

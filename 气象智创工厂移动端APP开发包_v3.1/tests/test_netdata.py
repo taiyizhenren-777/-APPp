@@ -69,6 +69,9 @@ class NetDataTest(unittest.TestCase):
         self.assertEqual(dataset["height_max"], 10)
         self.assertEqual(datasets.current()["id"], dataset["id"])
         payload = datasets.load_payload(dataset["id"])
+        self.assertEqual(payload["meta"]["source_type"], "模式预报")
+        self.assertEqual(result["time_start"], payload["times"][0])
+        self.assertEqual(result["time_end"], payload["times"][-1])
         self.assertEqual(payload["heights"], [10.0])
         self.assertEqual(len(payload["metrics"]["wind"]), 48)
 
