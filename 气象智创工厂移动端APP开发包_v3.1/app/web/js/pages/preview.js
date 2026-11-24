@@ -187,7 +187,7 @@ export default {
           });
         } else if (chart.type === "zwind") {
           drawTimeHeight(canvas, {
-            times: ui.payload.times, heights, values: ui.payload.metrics.zwind || wind,
+            times: ui.payload.times, heights, values: ui.payload.metrics.zwind || [],
             index: ui.idx, palette: "diverging", forceRange: [-4, 4],
           });
         } else if (chart.type === "temp") {
@@ -232,14 +232,15 @@ export default {
       const row = wind[ui.idx] || [];
       const heights = ui.payload.heights || [];
       if (chart.type === "power") {
-        const value = row[nearest(heights, 135)];
+        const index = nearest(heights, 135);
+        const value = row[index];
         note.textContent = isValid(value)
-          ? `135m 风速 ${value.toFixed(1)} m/s，功率密度 ${(0.5 * 1.225 * value ** 3).toFixed(0)} W/m²`
-          : "135m 无实测";
+          ? `实际层 ${heights[index]} m 风速 ${value.toFixed(1)} m/s，功率密度估算 ${(0.5 * 1.225 * value ** 3).toFixed(0)} W/m²（目标 135 m）`
+          : "参考层缺少有效风速";
       } else if (chart.type === "gust") {
         const std = ((ui.payload.metrics.std || [])[ui.idx] || []);
-        const max = Math.max(...std.filter((value) => isValid(value)), 0);
-        note.textContent = `当前帧最大脉动 ${max.toFixed(2)} m/s`;
+        const valid = std.filter(isValid);
+        note.textContent = valid.length ? `当前帧最大脉动 ${Math.max(...valid).toFixed(2)} m/s` : "本帧无有效脉动数据";
       } else if (chart.type === "fusion") {
         note.textContent = "多源融合：当前以单数据集演示，联网数据可在助手侧查询。";
       } else {

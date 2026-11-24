@@ -1,6 +1,7 @@
 export const state = {
   bootstrap: null,
   online: false,
+  observation: null,
 };
 
 export function currentDataset() {

@@ -20,7 +20,8 @@ function todayLabel() {
 }
 
 function scenarioHref(key) {
-  return `#/bizapp?scenario=${key}`;
+  const page = key === "windpower" || key === "public" ? "cockpit" : "bizapp";
+  return `#/${page}?scenario=${key}`;
 }
 
 export default {
@@ -52,7 +53,7 @@ export default {
       const card = el("div", { class: "card live-card" });
       const city = (state.bootstrap?.settings?.home_city) || "青岛";
       card.appendChild(el("div", { class: "card-head" }, [
-        el("h3", { class: "card-title", text: "联网实况 · " + city }),
+        el("h3", { class: "card-title", text: "城市天气 · " + city }),
         el("button", {
           class: "btn sm", text: "刷新",
           onclick: () => loadLive(card, true),
@@ -71,18 +72,19 @@ export default {
       try {
         const result = await api.get("/api/live/weather" + (force ? "?force=1" : ""));
         if (!result.enabled) {
-          body.innerHTML = `<span class="muted">${result.reason || "联网已关闭"}，可在「设置 → 联网开关」里开启。</span>`;
+          body.textContent = `${result.reason || "联网已关闭"}，可在「设置 → 联网开关」里开启。`;
           return;
         }
         const w = result.weather;
+        const rounded = (value, suffix) => Number.isFinite(value) ? Math.round(value) + suffix : "—";
         body.innerHTML = "";
         body.appendChild(el("div", { class: "live-stats" }, [
           liveStat("气温", formatTemp(w.temperature)),
-          liveStat("湿度", `${Math.round(w.humidity)} %`),
+          liveStat("湿度", rounded(w.humidity, " %")),
           liveStat("10m 风速", formatWind(w.wind_speed_10m)),
           liveStat("阵风", formatWind(w.gust)),
-          liveStat("气压", `${Number(w.pressure).toFixed(0)} hPa`),
-          liveStat("风向", `${Math.round(w.wind_direction_10m)}°`),
+          liveStat("气压", rounded(w.pressure, " hPa")),
+          liveStat("风向", rounded(w.wind_direction_10m, "°")),
         ]));
         body.querySelectorAll(".live-value").forEach((node) => {
           const match = String(node.textContent).match(/^([\d.]+)(.*)$/);
@@ -93,11 +95,11 @@ export default {
           });
         });
         body.appendChild(el("div", { class: "small muted", style: "margin-top:6px" }, [
-          el("span", { text: `${w.place.name} · ${w.time} · ` }),
-          el("a", { href: w.source, target: "_blank", rel: "noopener noreferrer", text: "来源 Open-Meteo ↗" }),
+          el("span", { text: `${w.place.name} · ${w.time} ${w.timezone || ""} · ${w.source_type || (w.provider === "open-meteo" ? "模式当前值" : "天气服务")}${w.stale ? " · 过期缓存" : ""} · ` }),
+          el("a", { href: w.source, target: "_blank", rel: "noopener noreferrer", text: `来源 ${w.provider || "提供方"} ↗` }),
         ]));
       } catch (err) {
-        body.innerHTML = `<span class="muted">实况获取失败：${err.message}</span>`;
+        body.textContent = `天气获取失败：${err.message}`;
       }
     }
 

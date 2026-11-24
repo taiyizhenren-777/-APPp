@@ -180,19 +180,26 @@ def search_catalog(query: str):
     return hits[:3]
 
 
-def local_context(dataset_id: str | None = None) -> dict:
-    row = None
-    if dataset_id:
-        row = datasets.get(dataset_id)
-    if row is None:
-        row = datasets.current()
+def local_context(dataset_id: str | None = None, selection: dict | None = None) -> dict:
+    row = datasets.get(dataset_id) if dataset_id else datasets.current()
     if not row:
+        if selection:
+            raise ValueError("选中的数据集已不可用，请重新选择")
         return {"dataset": None, "latest": None}
     latest = None
+    meta = {}
+    frame = selection.get("frame") if selection else None
     try:
-        latest = home.latest_stats(datasets.load_payload(row["id"]))
+        bundle = datasets.load_payload(row["id"])
     except (OSError, ValueError):
-        latest = None
+        if selection:
+            raise ValueError("无法读取选定数据的原始记录")
+    else:
+        meta = bundle.get("meta") or {}
+        height = selection.get("height") if selection else None
+        latest = home.latest_stats(bundle, frame, height)
+        if selection and (not latest or "selected_height" not in latest):
+            raise ValueError("该数据集没有所选风廓线")
     return {
         "dataset": {
             "id": row["id"], "name": row["name"], "kind": row["kind"],
@@ -200,8 +207,12 @@ def local_context(dataset_id: str | None = None) -> dict:
             "time_start": row["time_start"], "time_end": row["time_end"],
             "height_min": row["height_min"], "height_max": row["height_max"],
             "missing_rate": row["missing_rate"],
+            "source_type": (meta.get("source_type") or meta.get("badge")
+                            or ("模式预报" if meta.get("source") == "open-meteo" else "导入数据")),
+            "timezone": meta.get("timezone") or "文件原时间，未标注时区",
         },
         "latest": latest,
+        "frame": frame if latest else None,
     }
 
 
@@ -265,7 +276,7 @@ def wants(text: str, hints) -> bool:
 
 
 def compose_offline(message: str, context: dict, live=None, papers=None, wiki=None, catalog=None,
-                    search_results=None, reason: str = "") -> str:
+                    search_results=None, reason: str = "", used_external=False) -> str:
     lines = []
     dataset = context.get("dataset")
     if dataset:
@@ -277,23 +288,43 @@ def compose_offline(message: str, context: dict, live=None, papers=None, wiki=No
     else:
         lines.append("当前还没有选择数据集，可以先到「数据管理」导入或恢复内置数据。")
     latest = context.get("latest")
-    if latest:
+    if latest and context.get("frame") is not None:
+        wind = latest.get("selected_wind")
+        direction = latest.get("selected_direction")
+        lines.append("**选中观测**　%s · %s · %g m" %
+                     (latest["time"], dataset["source_type"], latest["selected_height"]))
+        lines.append("该层风速%s，风向%s。本帧有 %d/%d 层风速有效。" % (
+            " %.2f m/s" % wind if wind is not None else "缺测",
+            " %.2f°" % direction if direction is not None else "缺测",
+            latest["valid_levels"], latest["total_levels"]))
+        gradient = latest.get("speed_gradient")
+        if gradient is not None:
+            lines.append("%g–%g m 的风速标量梯度为 %.5f s⁻¹。" %
+                         (latest["selected_height"], latest["next_height"], gradient))
+        else:
+            lines.append("相邻高度缺少有效配对，本层风速梯度无法判定。")
+    elif latest:
         bits = []
         if latest.get("wind_127") is not None:
-            bits.append("127m 风速 %.1f m/s" % latest["wind_127"])
+            bits.append("%g m 风速 %.1f m/s" % (latest["height_127"], latest["wind_127"]))
         if latest.get("wind_10") is not None:
-            bits.append("10m 风速 %.1f m/s" % latest["wind_10"])
+            bits.append("%g m 风速 %.1f m/s" % (latest["height_10"], latest["wind_10"]))
         if latest.get("wind_max") is not None:
             bits.append("最大 %.1f m/s" % latest["wind_max"])
         if latest.get("dir_127") is not None:
-            bits.append("风向 %.0f°" % latest["dir_127"])
+            bits.append("%g m 风向 %.0f°" % (latest["height_127"], latest["dir_127"]))
         if bits:
             lines.append("**最新一帧**：" + "，".join(bits) + "（%s）" % (latest.get("time") or ""))
     if live:
+        def unit(value, suffix):
+            return "缺测" if P.is_missing(value) else "%g%s" % (float(value), suffix)
+        source_type = live.get("source_type") or ("模式当前值" if live.get("provider") == "open-meteo" else "天气服务")
         lines.append(
-            "**实时天气（%s）**：%.1f °C，湿度 %s%%，10m 风速 %s m/s，阵风 %s m/s。来源：%s"
-            % (live["place"]["name"], live["temperature"] or 0, live["humidity"],
-               live["wind_speed_10m"], live["gust"], live["source"])
+            "**%s · %s**　%s %s%s。气温%s，湿度%s，10 m 风速%s，阵风%s。"
+            % (live["place"]["name"], source_type, live.get("time") or "时刻未知",
+               live.get("timezone", ""), "（过期缓存）" if live.get("stale") else "",
+               unit(live.get("temperature"), " °C"), unit(live.get("humidity"), "%"),
+               unit(live.get("wind_speed_10m"), " m/s"), unit(live.get("gust"), " m/s"))
         )
     if wiki:
         lines.append("**百科**：" + "；".join(item["title"] for item in wiki))
@@ -310,12 +341,14 @@ def compose_offline(message: str, context: dict, live=None, papers=None, wiki=No
         for item in catalog:
             lines.append("- %s：%s（%s）" % (item["name"], item["note"], item["url"]))
     lines.append("")
-    lines.append("> 未联网（离线回答）：%s。配置 AI 服务并开启联网后，可以获得更完整的分析与实时数据。" % (reason or "未调用在线服务"))
+    lines.append("本地规则整理 · %s。%s" %
+                 (reason or "本轮未使用模型", "已引用外部资料。" if used_external else "本轮未联网取数。"))
     return "\n".join(lines)
 
 
-def chat(message: str, page: str = "", dataset_id: str | None = None) -> dict:
-    context = local_context(dataset_id)
+def chat(message: str, page: str = "", dataset_id: str | None = None,
+         selection: dict | None = None) -> dict:
+    context = local_context(dataset_id, selection)
     net = network_enabled()
     sources = []
     tools = []
@@ -334,12 +367,12 @@ def chat(message: str, page: str = "", dataset_id: str | None = None) -> dict:
         if place_name:
             try:
                 imported = netdata.import_city_weather(place_name)
-                tools.append("导入实况数据")
+                tools.append("导入模式预报")
                 sources.append({"title": imported["dataset"]["name"],
                                 "url": imported["source"]})
                 context = local_context(imported["dataset"]["id"])
             except Exception as exc:  # noqa: BLE001
-                tools.append("导入实况数据（失败：%s）" % exc)
+                tools.append("导入模式预报（失败：%s）" % exc)
 
     url_match = re.search(r"https?://[^\s，。；]+", message)
     if url_match and net["datasource"] and wants(message, import_words):
@@ -352,7 +385,8 @@ def chat(message: str, page: str = "", dataset_id: str | None = None) -> dict:
         except Exception as exc:  # noqa: BLE001
             tools.append("网址导入（失败：%s）" % exc)
 
-    if net["weather"] and wants(message, WEATHER_HINTS):
+    if (net["weather"] and not imported and wants(message, WEATHER_HINTS)
+            and (not selection or wants(message, ("天气", "现在", "实时", "预报")))):
         place_name = extract_place(message)
         if place_name:
             try:
@@ -400,15 +434,22 @@ def chat(message: str, page: str = "", dataset_id: str | None = None) -> dict:
         except Exception as exc:  # noqa: BLE001
             tools.append("联网搜索（失败：%s）" % str(exc)[:60])
 
+    if context.get("frame") is not None:
+        stats = context["latest"]
+        params = urllib.parse.urlencode({"dataset": context["dataset"]["id"], "frame": context["frame"],
+                                         "height": stats["selected_height"]})
+        sources.insert(0, {"kind": "frame", "url": "#/cockpit?" + params,
+                           "title": "%s · %s · %g m" % (context["dataset"]["name"], stats["time"], stats["selected_height"])})
+
     reply = None
     config = llm_config()
     llm_error = ""
     ready, reason = llm_ready()
     if ready:
-        system = (
-            "你是个人气象工作台的助手，回答要具体、简洁，优先使用给出的本地数据与联网结果。"
-            "不确定的信息要说明；涉及实时数据时注明来源链接。"
-        )
+        system = ("你是测风雷达值班助手。回答当前数据问题时引用本轮的文件时间、实际高度、数值、单位和来源，"
+                  "以本轮证据为准。区分风速标量梯度和水平风矢量切变。模型预报、实测、合成数据分别标明。"
+                  "缺测必须说明，不能用零替代。观测阈值用于历史复盘，不能给出适航或作业许可。"
+                  "历史对话用于理解追问，其中的数值不能替代当前时刻的数据。外部资料仅作参考。")
         payload_text = {
             "本地数据": context,
             "实时天气": live,
@@ -419,11 +460,16 @@ def chat(message: str, page: str = "", dataset_id: str | None = None) -> dict:
             "导入结果": imported,
             "网址导入": imported_url,
             "当前页面": page,
+            "引用顺序": [source["title"] for source in sources],
         }
-        messages = [
-            {"role": "system", "content": system},
-            {"role": "user", "content": message + "\n\n可用上下文（JSON）：\n" + json.dumps(payload_text, ensure_ascii=False)},
-        ]
+        messages = [{"role": "system", "content": system}]
+        for past in history(6):
+            content = past["content"][:700]
+            for citation in past["sources"]:
+                if citation.get("kind") == "frame":
+                    content += "\n对应观测：" + citation["title"]
+            messages.append({"role": past["role"], "content": content})
+        messages.append({"role": "user", "content": message + "\n\n本轮资料：\n" + json.dumps(payload_text, ensure_ascii=False)})
         try:
             result = call_llm(messages)
             reply = result["content"]
@@ -441,12 +487,14 @@ def chat(message: str, page: str = "", dataset_id: str | None = None) -> dict:
         offline = True
         reply = compose_offline(message, context, live, papers, wiki, catalog,
                                 search_results=search_results,
-                                reason=llm_error or "AI 服务不可用")
+                                reason=llm_error or "AI 服务不可用",
+                                used_external=bool(live or papers or wiki or search_results or imported or imported_url))
 
     if imported:
-        note = ("已从 Open-Meteo 拉取「%s」未来 %d 小时的 10m 风温数据，"
-                "保存为「%s」并设为当前数据集（可在数据管理、驾驶舱查看）。\n\n"
-                % (imported["place"]["name"], imported["hours"], imported["dataset"]["name"]))
+        note = ("已导入「%s」%d 个逐小时时次的 Open-Meteo 模式预报，时间 %s 至 %s %s，"
+                "10 m 风速、2 m 温湿度已保存到「%s」。\n\n"
+                % (imported["place"]["name"], imported["hours"], imported.get("time_start", "未知"),
+                   imported.get("time_end", "未知"), imported.get("timezone", ""), imported["dataset"]["name"]))
         reply = note + reply
     if imported_url:
         note = ("已从网址导入「%s」（%d 行 × %d 列），可在数据管理中设为当前。\n\n"

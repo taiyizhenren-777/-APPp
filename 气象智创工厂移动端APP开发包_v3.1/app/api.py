@@ -461,7 +461,16 @@ def h_agent_chat(match, query, body, headers):
         raise ApiError(400, "too_long", "消息不能超过 2000 字")
     page = str(request.get("page") or "")
     dataset_id = request.get("dataset_id")
-    result = agent.chat(message, page=page, dataset_id=dataset_id)
+    selection = request.get("selection")
+    if selection is not None:
+        if (not isinstance(selection, dict) or not isinstance(dataset_id, str)
+                or type(selection.get("frame")) is not int
+                or type(selection.get("height")) not in (int, float)):
+            raise ApiError(400, "invalid_selection", "选中观测需要数据集、时次和实际高度")
+    try:
+        result = agent.chat(message, page=page, dataset_id=dataset_id, selection=selection)
+    except ValueError as exc:
+        raise ApiError(400, "invalid_selection", str(exc))
     return 200, ok(result)
 
 

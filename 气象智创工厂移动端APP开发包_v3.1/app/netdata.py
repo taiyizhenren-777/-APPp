@@ -203,7 +203,8 @@ def _weather_open_meteo(city: str) -> dict:
            "&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,"
            "wind_direction_10m,wind_gusts_10m&forecast_days=1&timezone=auto&wind_speed_unit=ms"
            % (place["latitude"], place["longitude"]))
-    current = (get_json(url).get("current") or {})
+    data = get_json(url)
+    current = data.get("current") or {}
     return {"place": place, "time": current.get("time", ""),
             "temperature": current.get("temperature_2m"),
             "humidity": current.get("relative_humidity_2m"),
@@ -211,7 +212,8 @@ def _weather_open_meteo(city: str) -> dict:
             "wind_speed_10m": current.get("wind_speed_10m"),
             "wind_direction_10m": current.get("wind_direction_10m"),
             "gust": current.get("wind_gusts_10m"),
-            "source": "https://open-meteo.com/", "provider": "open-meteo"}
+            "source": "https://open-meteo.com/", "provider": "open-meteo",
+            "source_type": "模式当前值", "timezone": data.get("timezone", "")}
 
 
 def _to_float(value):
@@ -324,7 +326,8 @@ def import_city_weather(city: str, set_current: bool = True) -> dict:
            "&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,"
            "wind_direction_10m,wind_gusts_10m&forecast_days=2&timezone=auto"
            "&wind_speed_unit=ms" % (place["latitude"], place["longitude"]))
-    hourly = (get_json(url).get("hourly") or {})
+    response = get_json(url)
+    hourly = response.get("hourly") or {}
     times = hourly.get("time") or []
     if not times:
         raise NetError("气象接口没有返回逐小时数据")
@@ -342,17 +345,19 @@ def import_city_weather(city: str, set_current: bool = True) -> dict:
             "humidity": [P.to_number(v) for v in (hourly.get("relative_humidity_2m") or [])],
         },
         "obtainRates": [],
-        "meta": {"synthetic": False, "source": "open-meteo",
-                 "note": "Open-Meteo 10m 逐小时实况与预报"},
+        "meta": {"synthetic": False, "source": "open-meteo", "source_type": "模式预报",
+                 "timezone": response.get("timezone", ""), "fetched_at": db.now(),
+                 "note": "Open-Meteo 10 m 逐小时模式预报，时间为当地时间"},
     }
     payload_data["stats"] = P.compute_stats(payload_data)
-    name = "%s · 10m 实况与预报 %s" % (place["name"], db.today())
+    name = "%s · 10m 逐小时模式预报 %s" % (place["name"], times[0][:10])
     row = datasets.save_dataset(payload_data, name=name, origin="import", layout="online",
                                 mapping={"source": "open-meteo", "url": url,
                                          "city": place["name"]})
     if set_current:
         datasets.set_current(row["id"])
     return {"dataset": _dataset_dict(row), "place": place, "hours": len(times),
+            "time_start": times[0], "time_end": times[-1], "timezone": response.get("timezone", ""),
             "source": "https://open-meteo.com/"}
 
 

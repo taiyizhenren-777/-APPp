@@ -14,6 +14,7 @@ import llm  # noqa: E402
 import datasets  # noqa: E402
 import db  # noqa: E402
 import keystore  # noqa: E402
+import home  # noqa: E402
 
 
 class AgentTest(unittest.TestCase):
@@ -70,6 +71,8 @@ class AgentTest(unittest.TestCase):
         self.assertTrue(patched.called)
         self.assertTrue(result["live"])
         self.assertTrue(any("实况天气" in tool for tool in result["tools"]))
+        self.assertNotIn("未联网", result["reply"])
+        self.assertIn("模式当前值", result["reply"])
         self.assertTrue(result["sources"])
 
     def test_llm_reply_when_configured(self):
@@ -109,6 +112,55 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(items[0]["content"], "第一条")
         self.assertEqual(items[-1]["role"], "assistant")
 
+    def test_selected_frame_evidence_and_recall(self):
+        self.set_net()
+        dataset_id = datasets.current()["id"]
+        selection = {"frame": 6, "height": 127}
+        first = agent.chat("解释我所选的高度", page="/cockpit", dataset_id=dataset_id, selection=selection)
+        self.assertIn("2026-09-02 01:00:00", first["reply"])
+        self.assertIn("5.30 m/s", first["reply"])
+        self.assertIn("340.12°", first["reply"])
+        ref = first["sources"][0]
+        self.assertEqual(ref["kind"], "frame")
+        self.assertIn("frame=6", ref["url"])
+        self.assertEqual(agent.history(1)[0]["sources"], [ref])
+        with mock.patch.object(agent, "llm_ready", return_value=(True, "")), \
+                mock.patch.object(agent, "call_llm", return_value={"content": "已复核"}) as model:
+            agent.chat("刚才那一层是什么？", dataset_id=dataset_id, selection=selection)
+            messages = model.call_args.args[0]
+            self.assertEqual([m["role"] for m in messages], ["system", "user", "assistant", "user"])
+            self.assertIn("5.30 m/s", messages[2]["content"])
+            self.assertIn("01:00:00", messages[-1]["content"])
+            db.set_current_user("another-reader")
+            try:
+                self.assertEqual(agent.history(6), [])
+                with self.assertRaises(ValueError):
+                    agent.chat("打开此前的帧", dataset_id=dataset_id, selection=selection)
+            finally:
+                db.set_current_user("")
+
+    def test_absent_layer_and_source_values(self):
+        single = {"kind": "dbs", "times": ["t"], "heights": [120],
+                  "metrics": {"wind": [[0]], "dir": [[999]]}}
+        stats = home.latest_stats(single, 0, 120)
+        self.assertEqual(stats["selected_wind"], 0)
+        self.assertIsNone(stats["selected_direction"])
+        self.assertNotIn("speed_gradient", stats)
+        self.assertEqual(stats["height_127"], 120)
+        self.assertIn("120 m", home.scenario_cards(stats)[0]["metric"])
+        with self.assertRaises(ValueError):
+            home.latest_stats(single, 0, 127)
+        with self.assertRaises(ValueError):
+            home.latest_stats(single, 1, 120)
+        weather = {"place": {"name": "青岛"}, "provider": "open-meteo", "temperature": None,
+                   "humidity": None, "wind_speed_10m": 0, "source": "https://open-meteo.com/",
+                   "time": "01:00", "stale": True}
+        report = agent.compose_offline("天气", {}, live=weather, used_external=True)
+        self.assertIn("气温缺测", report)
+        self.assertIn("0 m/s", report)
+        self.assertIn("过期缓存", report)
+        self.assertNotIn("未联网", report)
+
     def test_auto_import_city_weather(self):
         self.set_net(weather="1")
         fake = {
@@ -122,7 +174,8 @@ class AgentTest(unittest.TestCase):
         self.assertTrue(patched.called)
         self.assertIsNotNone(result["imported"])
         self.assertIn("青岛", result["reply"])
-        self.assertIn("导入实况数据", result["tools"])
+        self.assertIn("导入模式预报", result["tools"])
+        self.assertNotIn("未来", result["reply"])
 
     def test_secret_mask(self):
         keystore.save({"api_key": "sk-1234567890abcd"})
