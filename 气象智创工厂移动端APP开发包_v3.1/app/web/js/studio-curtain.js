@@ -1,4 +1,5 @@
 import { el } from "./ui.js";
+import { windValue } from "./studio-engine.js";
 
 // Each pixel contains one measured wind. Keep instrument gates and time steps discrete.
 // The axes use sample and gate order so irregular source spacings are never interpolated.
@@ -14,10 +15,30 @@ function color(speed) {
 }
 
 export function windCurtain(bundle) {
-  const { heights, times, metrics } = bundle;
+  const { heights, times } = bundle;
   const figure = el("figure", { class: "wind-curtain" });
   if (!times.length || !heights.length) return figure;
   const gates = heights.map((height, index) => ({ height: Number(height), index })).sort((a, b) => a.height - b.height);
+  const lower = gates.filter(gate => gate.height <= 1500);
+  const controls = el("div", { class: "curtain-controls", role: "group", "aria-label": "剖面显示高度" });
+  const content = el("div");
+  function display(layers) {
+    for (const button of controls.children) button.setAttribute("aria-pressed", String(button.value === (layers === lower ? "low" : "all")));
+    content.replaceChildren(curtainPlot(bundle, layers));
+  }
+  const canFocus = lower.length >= 2 && lower.length < gates.length;
+  if (canFocus) {
+    controls.append(el("button", { type: "button", value: "low", text: "低层 ≤1.5 km", onclick: () => display(lower) }),
+      el("button", { type: "button", value: "all", text: "全部高度", onclick: () => display(gates) }));
+  }
+  figure.append(el("figcaption", {}, [el("strong", { text: "水平风速剖面" }), controls]), content);
+  display(canFocus ? lower : gates);
+  return figure;
+}
+
+function curtainPlot(bundle, gates) {
+  const { times, metrics } = bundle;
+  const plot = el("div");
   const canvas = el("canvas", { tabindex: "0", role: "img",
     "aria-label": "逐层水平风速剖面。左右键切换采样时次，上下键切换高度层。" });
   canvas.width = times.length;
@@ -25,9 +46,7 @@ export function windCurtain(bundle) {
   const context = canvas.getContext("2d");
   const pixels = context.createImageData(canvas.width, canvas.height);
   function read(t, z) {
-    const raw = metrics.wind[t]?.[gates[z].index];
-    const number = raw === null || raw === undefined || raw === "" ? NaN : Number(raw);
-    return Number.isFinite(number) && number >= 0 && number !== 999 ? number : null;
+    return windValue(metrics.wind[t]?.[gates[z].index]);
   }
   for (let z = 0; z < gates.length; z++) {
     for (let t = 0; t < times.length; t++) {
@@ -61,13 +80,12 @@ export function windCurtain(bundle) {
   });
   mark(time, gate);
   const labels = values => values.map(text => el("span", { text }));
-  figure.append(el("figcaption", {}, [el("strong", { text: "水平风速剖面" }), readout]),
-    el("div", { class: "curtain-body" }, [
+  plot.append(el("div", { class: "curtain-body" }, [
       el("div", { class: "curtain-y" }, labels([gates.at(-1).height + " m", gates[Math.floor(gates.length / 2)].height + " m", gates[0].height + " m"])),
       el("div", { class: "curtain-field" }, [canvas, cursor]),
     ]),
     el("div", { class: "curtain-x" }, labels([clock(0), clock(Math.floor(times.length / 2)), clock(times.length - 1)])),
-    el("div", { class: "curtain-legend" }, [el("span", { text: "0" }), el("i", { class: "curtain-scale" }),
+    el("div", { class: "curtain-legend" }, [readout, el("span", { text: "0" }), el("i", { class: "curtain-scale" }),
       el("span", { text: "≥15 m/s" }), el("i", { class: "curtain-gap" }), el("span", { text: "缺测" })]));
-  return figure;
+  return plot;
 }

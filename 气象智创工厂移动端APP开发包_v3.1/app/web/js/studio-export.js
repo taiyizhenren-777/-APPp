@@ -622,6 +622,7 @@ details h3 {
     height:120px;
   }
 }
+#sourceFile {overflow-wrap:anywhere}
 </style></head><body>
 <header><div><div class="brand">气象智创工厂 · 离线复盘应用</div><h1 id="title">风场观测复盘</h1><p id="dataset"></p><p id="scope"></p></div></header>
 <main><section class="metrics" aria-label="观测统计">

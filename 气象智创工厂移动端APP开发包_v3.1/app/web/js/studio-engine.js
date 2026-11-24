@@ -5,13 +5,21 @@ function numeric(raw) {
   return Number.isFinite(value) ? value : null;
 }
 
+export function windValue(raw) {
+  const speed = numeric(raw);
+  return speed !== null && speed >= 0 && speed !== 999 ? speed : null;
+}
+
+export function directionValue(raw) {
+  const angle = numeric(raw);
+  return angle !== null && angle >= 0 && angle <= 360 ? angle : null;
+}
+
 function observation(windRow, dirRow, column, height) {
-  const speed = numeric(windRow?.[column]);
-  const angle = numeric(dirRow?.[column]);
   return {
     height,
-    wind: speed !== null && speed >= 0 && speed !== 999 ? speed : null,
-    dir: angle !== null && angle >= 0 && angle <= 360 ? angle : null,
+    wind: windValue(windRow?.[column]),
+    dir: directionValue(dirRow?.[column]),
   };
 }
 
@@ -91,6 +99,9 @@ export function analyze(bundle, spec, generatedMetric) {
     throw new Error("请选择带有时间、高度和风速矩阵的 DBS 廓线 JSON。");
   }
   if (!["vector_shear", "wind_speed", "formula"].includes(spec.metric)) throw new Error("未知的分析指标。");
+  if (spec.metric === "vector_shear" && !bundle.metrics.dir?.length) {
+    throw new Error("所选数据缺少风向。请选择单层风速或使用带风向的 DBS 文件。");
+  }
   const formula = spec.metric === "formula" ? compileFormula(spec.expression) : null;
   const paired = spec.metric === "vector_shear" || (formula && spec.upper_m != null);
   const lower = numeric(spec.lower_m);
@@ -219,6 +230,6 @@ export function verifyPhysics() {
 
 // Include copyable JavaScript in exported apps without depending on a bundler or network imports.
 export function engineSource() {
-  return [numeric, observation, timestamp, timeOfDay, sampleInterval, measure, compileFormula, analyze, verifyPhysics]
+  return [numeric, windValue, directionValue, observation, timestamp, timeOfDay, sampleInterval, measure, compileFormula, analyze, verifyPhysics]
     .map(fn => fn.toString()).join("\n\n");
 }

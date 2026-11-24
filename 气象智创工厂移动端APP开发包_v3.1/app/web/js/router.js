@@ -68,7 +68,11 @@ export async function render() {
     btn.classList.toggle("active", btn.dataset.path === route.path);
   });
   document.querySelectorAll(".bottom-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.path === route.path);
+    const active = btn.id === "bottomMore"
+      ? !document.querySelector(`.bottom-btn[data-path="${route.path}"]`) : btn.dataset.path === route.path;
+    btn.classList.toggle("active", active);
+    if (active) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
   });
 }
 

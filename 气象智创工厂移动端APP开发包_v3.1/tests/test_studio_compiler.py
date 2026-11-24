@@ -128,6 +128,29 @@ class StudioCompilerTest(unittest.TestCase):
                     'import {run} from "./app.js"; console.log(run([3,4,15]));'], cwd=root, text=True)
                 self.assertAlmostEqual(float(stdout), 5 / 2**0.5)
 
+    def test_judge_can_ask_for_an_unlabelled_formula_then_change_it(self):
+        spec = dict(title="双层风速", lower_m=127, upper_m=142, threshold=8, min_samples=2,
+                    start_time="", end_time="", metric="formula", formula_label="均方根风速", formula_unit="m/s")
+        def module(formula, **updates):
+            data = dict(spec, **updates, formula=formula, expression=studio.parse_formula(formula))
+            return {"content": studio.emit_source(data), "model": "test"}
+        with patch("studio.agent.llm_ready", return_value=(True, "")), patch("studio.agent.call_llm",
+                side_effect=[module("Math.hypot(low, high) / Math.sqrt(2)", metric="wind_speed"),
+                             module("Math.hypot(low, high) / Math.sqrt(2)"),
+                             module("(low + high) / 2", formula_label="平均风速", threshold=6)]):
+            first = studio.compile_app("用127米和142米两层风速计算均方根，阈值8 m/s，最少连续2个采样点", BUNDLE)
+            self.assertEqual(first["mode"], "model")
+            self.assertEqual(first["checks"][0]["status"], "failed")
+            second = studio.compile_app("把公式改为两层风速平均，阈值改为6 m/s", BUNDLE, first["spec"])
+            self.assertEqual(second["spec"]["expression"], ["/", ["+", "low", "high"], 2])
+        with self.assertRaisesRegex(studio.CompileError, "公式"):
+            self.local("把公式改为两层风速平均，阈值改为6 m/s", first["spec"])
+        signed = dict(second["spec"], threshold=-1)
+        for prompt, target in [("阈值从-1改为-0.5", -0.5), ("那-0.5呢？", -0.5),
+                               ("-0.5 m/s", -0.5), ("阈值提高20%", -0.8)]:
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.local(prompt, signed)["spec"]["threshold"], target)
+
     def test_switch_metric_does_not_reuse_threshold_in_another_unit(self):
         old = self.local()["spec"]
         with self.assertRaisesRegex(studio.CompileError, "阈值"):
@@ -185,6 +208,8 @@ class StudioCompilerTest(unittest.TestCase):
              patch("studio.agent.call_llm", return_value={"content": "无法生成：请指定高度", "model": "test"}):
             with self.assertRaisesRegex(studio.CompileError, "请指定高度"):
                 studio.compile_app("帮我看一眼", BUNDLE)
+            with self.assertRaisesRegex(studio.CompileError, "请指定高度"):
+                studio.compile_app("127米风速立方，阈值500", BUNDLE)
         malformed = {"content": "export const x = {};", "model": "test"}
         with patch("studio.agent.llm_ready", return_value=(True, "")), \
              patch("studio.agent.call_llm", return_value=malformed) as model_call:

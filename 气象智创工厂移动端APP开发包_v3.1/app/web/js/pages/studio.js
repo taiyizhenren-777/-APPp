@@ -7,7 +7,7 @@
 import * as api from "../api.js";
 import { state } from "../store.js";
 import { toast } from "../ui.js";
-import { analyze } from "../studio-engine.js";
+import { analyze, windValue, directionValue } from "../studio-engine.js";
 import { exportHtml } from "../studio-export.js";
 import { methodPanel } from "../studio-verification.js";
 import { windCurtain } from "../studio-curtain.js";
@@ -540,7 +540,7 @@ export default {
       const head = h("header", { class: "st-head" }, [
         h("div", { class: "st-head-text" }, [
           h("h2", { class: "st-title", text: "应用工坊" }),
-          h("p", { class: "st-sub", text: "一句话写判据，在实测风廓线上逐时次验证；追问修改，导出单文件应用。" }),
+          h("p", { class: "st-sub", text: "用中文写判据，在所选风廓线上逐时次验证。可以继续修改，也可以导出独立应用。" }),
         ]),
         h("div", { class: "st-head-tools" }, [
           h("label", { class: "st-label", for: `${uid}-ds`, text: "数据集" }),
@@ -867,7 +867,7 @@ export default {
       let total = 0;
       let bad = 0;
       for (const row of wind) {
-        for (const v of row || []) { total += 1; if (!rawValid(v)) bad += 1; }
+        for (const v of row || []) { total += 1; if (windValue(v) === null) bad += 1; }
       }
       const heights = b.heights || [];
       const step = b.step_sec ? `${Math.round(b.step_sec / 60)} 分钟` : "—";
@@ -1127,7 +1127,7 @@ export default {
       R.specPanel.hidden = !spec;
       if (!spec) return;
       const cur = S.revisions[S.current];
-      R.specVersion.textContent = cur ? `v${cur.v}${S.compile && S.compile.mode ? " · " + S.compile.mode : ""}` : "—";
+      R.specVersion.textContent = cur ? `v${cur.v} · ${MODE_LABEL[S.compile?.mode] || "已保存"}` : "—";
       clear(R.specBody);
       const unit = S.an ? S.an.unit : "";
       const prevUnit = S.prevAn ? S.prevAn.unit : unit;
@@ -1185,8 +1185,8 @@ export default {
       const warns = checks.filter((c) => c.status === "warn").length;
       if (checks.length) {
         R.resultBar.appendChild(h("span", {
-          class: `st-chip-tag ${fails ? "is-fail" : warns ? "is-warn" : "is-pass"}`,
-          text: fails ? `${fails} 项校验未通过` : warns ? `${warns} 项提示` : `${checks.length} 项校验通过`,
+          class: `st-chip-tag ${res.mode === "local_fallback" || warns ? "is-warn" : "is-pass"}`,
+          text: fails ? (res.mode === "model" ? "修正后已通过" : "本地绑定已通过") : warns ? `${warns} 项提示` : `${checks.length} 项校验通过`,
         }));
       }
     }
@@ -1257,15 +1257,19 @@ export default {
       R.provenance.appendChild(item("时窗", windowText(spec), "studio-prov-window"));
       R.provenance.appendChild(item("有效覆盖",
         `${an.validCount}/${an.eligibleCount}（${pct(an.validCount, an.eligibleCount)}）· 缺测 ${an.missingCount}`, "studio-prov-coverage", an.missingCount > 0));
-      const src = [S.dataset && S.dataset.name, basename(b.source_file)].filter(Boolean).join(" · ");
-      R.provenance.appendChild(item("来源", src || "—", "studio-prov-source"));
+      const sourceKind = b.meta?.synthetic ? "合成示例" : b.meta?.source === "open-meteo" ? "数值天气模式" :
+        b.meta?.badge || (S.dataset?.name?.startsWith("实测") ? "项目实测廓线" : "导入数据");
+      R.provenance.appendChild(h("details", { class: "st-source", "data-testid": "studio-prov-source" }, [
+        h("summary", { text: "数据来源 · " + sourceKind }),
+        h("span", { text: [S.dataset?.name, basename(b.source_file)].filter(Boolean).join(" · ") }),
+      ]));
       if (an.missingHeights.length) {
         R.provenance.appendChild(item("缺层", an.missingHeights.map((x) => `${x} m`).join("、"), "studio-prov-missing-heights", true));
       }
       clear(R.legend);
       const lg = (cls, text) => h("span", { class: "st-lg" }, [h("i", { class: cls }), text]);
       R.legend.appendChild(lg("st-lg-line", "窗口内"));
-      R.legend.appendChild(lg("st-lg-ctx", "窗口外"));
+      if (an.samples.some(s => !s.eligible)) R.legend.appendChild(lg("st-lg-ctx", "窗外未计算"));
       R.legend.appendChild(lg("st-lg-thr", "阈值"));
       R.legend.appendChild(lg("st-lg-event", "事件"));
       R.legend.appendChild(lg("st-lg-miss", "缺测"));
@@ -1423,7 +1427,7 @@ export default {
           hoverLine.setAttribute("x1", xs[i]);
           hoverLine.setAttribute("x2", xs[i]);
           const smp = samples[i];
-          tip.textContent = `${hhmm(sampleStamp(i))}  ${isNum(smp.value) ? fmtVal(smp.value) + " " + (an.unit || "") : "缺测"}${smp.hit ? " · 超阈" : ""}${!smp.eligible ? " · 窗口外" : ""}`;
+          tip.textContent = `${hhmm(sampleStamp(i))}  ${!smp.eligible ? "窗外未计算" : isNum(smp.value) ? fmtVal(smp.value) + " " + (an.unit || "") : "缺测"}${smp.hit ? " · 超阈" : ""}`;
           placeTip(tip, frame, xs[i]);
         },
       };
@@ -1443,7 +1447,7 @@ export default {
       if (!heights.length) return null;
       const series = heights.map((ht) => samples.map((smp) => {
         const r = (smp.readings || []).find((x) => x && x.height === ht);
-        return r ? { wind: rawValid(r.wind) ? r.wind : null, dir: rawValid(r.dir) ? r.dir : null } : { wind: null, dir: null };
+        return { wind: windValue(r?.wind), dir: directionValue(r?.dir) };
       }));
       const rows = heights.length;
       const narrow = (R.layerHost.clientWidth || 640) < 560;
@@ -1630,11 +1634,12 @@ export default {
       const status = statusText(smp);
       const time = sampleStamp(i);
       R.chartHost.setAttribute("aria-valuenow", String(i));
-      R.chartHost.setAttribute("aria-valuetext", `${hhmm(time)}，${isNum(smp.value) ? fmtVal(smp.value) + " " + S.an.unit : "缺测"}，${status.text}`);
+      const valueText = !smp.eligible ? "窗外未计算" : isNum(smp.value) ? fmtVal(smp.value) : "缺测";
+      R.chartHost.setAttribute("aria-valuetext", `${hhmm(time)}，${valueText} ${isNum(smp.value) ? S.an.unit : ""}，${status.text}`);
       clear(R.readout);
       R.readout.appendChild(h("span", { class: "st-ro-time", "data-testid": "studio-readout-time", text: hhmm(time) }));
       R.readout.appendChild(h("span", { class: "st-ro-val", "data-testid": "studio-readout-value" }, [
-        isNum(smp.value) ? fmtVal(smp.value) : "缺测",
+        valueText,
         isNum(smp.value) && S.an.unit ? h("small", { text: ` ${S.an.unit}` }) : null,
       ]));
       R.readout.appendChild(h("span", { class: `st-status is-${status.cls}`, text: status.text }));
@@ -1734,7 +1739,7 @@ export default {
           h("div", { class: "st-muted", text: `bundle.times[${rawIndex}] · ${status.text}` }),
         ]),
         h("div", { class: "st-ev-value" }, [
-          h("span", { class: "st-ev-num", text: isNum(smp.value) ? fmtVal(smp.value) : "缺测" }),
+          h("span", { class: "st-ev-num", text: !smp.eligible ? "窗外未计算" : isNum(smp.value) ? fmtVal(smp.value) : "缺测" }),
           isNum(smp.value) ? h("span", { class: "st-ev-unit", text: an.unit }) : null,
           isNum(smp.value) && isNum(thr)
             ? h("span", { class: `st-ev-cmp ${smp.value >= thr ? "is-hit" : ""}`, text: `较阈值 ${fmtDelta(smp.value - thr)}` })
@@ -1752,8 +1757,8 @@ export default {
           const rawW = j >= 0 && metrics.wind ? (metrics.wind[rawIndex] || [])[j] : undefined;
           const rawD = j >= 0 && metrics.dir ? (metrics.dir[rawIndex] || [])[j] : undefined;
           const snr = j >= 0 && metrics.snr ? (metrics.snr[rawIndex] || [])[j] : undefined;
-          const wind = rawValid(r.wind) ? r.wind : null;
-          const dir = rawValid(r.dir) ? r.dir : null;
+          const wind = windValue(r.wind);
+          const dir = directionValue(r.dir);
           tbody.appendChild(h("tr", { "data-testid": "studio-reading" }, [
             h("td", { class: "num", text: `${r.height} m` }),
             h("td", { class: "num", text: isNum(wind) ? fmtVal(wind) : "缺测" }),
@@ -1794,7 +1799,7 @@ export default {
       const up = Number(S.spec.upper_m);
       const top = Math.max(isNum(up) ? up : 0, isNum(lo) ? lo : 0);
       const hMax = Math.min(heights[heights.length - 1], Math.max(1000, top * 1.8, top + 400));
-      const pts = heights.map((ht, j) => ({ ht, w: rawValid(winds[j]) ? winds[j] : null })).filter((p) => p.ht <= hMax);
+      const pts = heights.map((ht, j) => ({ ht, w: windValue(winds[j]) })).filter((p) => p.ht <= hMax);
       const vals = pts.map((p) => p.w).filter(isNum);
       const width = 300;
       const height = 220;
@@ -1834,7 +1839,7 @@ export default {
         if (!isNum(p.w)) svg.appendChild(sv("line", { class: "st-profile-miss", x1: m.l, x2: m.l + 5, y1: yOf(p.ht), y2: yOf(p.ht) }));
       });
       readings.forEach((r) => {
-        if (rawValid(r.wind) && Number(r.height) <= hMax) {
+        if (windValue(r.wind) !== null && Number(r.height) <= hMax) {
           svg.appendChild(sv("circle", { class: "st-profile-pick", cx: xOf(r.wind), cy: yOf(Number(r.height)), r: 3.5 }));
         }
       });

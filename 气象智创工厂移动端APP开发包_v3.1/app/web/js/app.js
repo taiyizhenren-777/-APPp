@@ -1,7 +1,7 @@
 import { ROUTES } from "./routes.js";
 import { render } from "./router.js";
 import * as api from "./api.js";
-import { toast, fmtBytes } from "./ui.js";
+import { el, toast, fmtBytes } from "./ui.js";
 import { initAssistant } from "./assistant.js";
 import { showAuth } from "./auth.js";
 import { state, setBootstrap, markSaved } from "./store.js";
@@ -44,7 +44,8 @@ function buildBottomNav() {
     "/docs": "⌑", "/search": "⌕", "/net": "↯", "/datasets": "▤", "/generate": "✦", "/components": "▦",
     "/workflow": "⇄", "/preview": "▷", "/logs": "≡", "/settings": "⚙",
   };
-  for (const route of ROUTES) {
+  const primary = new Set(["/studio", "/home", "/cockpit", "/datasets"]);
+  for (const route of ROUTES.filter(route => primary.has(route.path))) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "bottom-btn";
@@ -55,7 +56,16 @@ function buildBottomNav() {
     });
     bar.appendChild(button);
   }
-  document.body.appendChild(bar);
+  const dialog = el("dialog", { class: "mobile-route-menu", "aria-label": "更多页面" });
+  const links = ROUTES.filter(route => !primary.has(route.path)).map(route =>
+    el("a", { href: "#" + route.path, text: route.title, onclick: () => dialog.close() }));
+  dialog.append(el("div", { class: "mobile-menu-head" }, [
+    el("strong", { text: "更多页面" }), el("button", { class: "btn", text: "关闭", onclick: () => dialog.close() }),
+  ]), el("nav", { "aria-label": "其他页面" }, links));
+  const more = el("button", { type: "button", class: "bottom-btn", id: "bottomMore", "aria-haspopup": "dialog",
+    onclick: () => dialog.showModal() }, [el("span", { text: "···", "aria-hidden": "true" }), "更多"]);
+  bar.append(more);
+  document.body.append(bar, dialog);
 }
 
 function buildNav() {

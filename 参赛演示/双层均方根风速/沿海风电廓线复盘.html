@@ -258,6 +258,7 @@ details h3 {
     height:120px;
   }
 }
+#sourceFile {overflow-wrap:anywhere}
 </style></head><body>
 <header><div><div class="brand">气象智创工厂 · 离线复盘应用</div><h1 id="title">风场观测复盘</h1><p id="dataset"></p><p id="scope"></p></div></header>
 <main><section class="metrics" aria-label="观测统计">
@@ -288,13 +289,21 @@ function numeric(raw) {
   return Number.isFinite(value) ? value : null;
 }
 
+function windValue(raw) {
+  const speed = numeric(raw);
+  return speed !== null && speed >= 0 && speed !== 999 ? speed : null;
+}
+
+function directionValue(raw) {
+  const angle = numeric(raw);
+  return angle !== null && angle >= 0 && angle <= 360 ? angle : null;
+}
+
 function observation(windRow, dirRow, column, height) {
-  const speed = numeric(windRow?.[column]);
-  const angle = numeric(dirRow?.[column]);
   return {
     height,
-    wind: speed !== null && speed >= 0 && speed !== 999 ? speed : null,
-    dir: angle !== null && angle >= 0 && angle <= 360 ? angle : null,
+    wind: windValue(windRow?.[column]),
+    dir: directionValue(dirRow?.[column]),
   };
 }
 
@@ -372,6 +381,9 @@ function analyze(bundle, spec, generatedMetric) {
     throw new Error("请选择带有时间、高度和风速矩阵的 DBS 廓线 JSON。");
   }
   if (!["vector_shear", "wind_speed", "formula"].includes(spec.metric)) throw new Error("未知的分析指标。");
+  if (spec.metric === "vector_shear" && !bundle.metrics.dir?.length) {
+    throw new Error("所选数据缺少风向。请选择单层风速或使用带风向的 DBS 文件。");
+  }
   const formula = spec.metric === "formula" ? compileFormula(spec.expression) : null;
   const paired = spec.metric === "vector_shear" || (formula && spec.upper_m != null);
   const lower = numeric(spec.lower_m);

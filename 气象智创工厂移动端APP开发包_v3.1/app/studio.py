@@ -34,9 +34,9 @@ TIME_RANGE = re.compile(rf"{CLOCK}\s*(?:[-~～到至—]|和)\s*{CLOCK}")
 THRESHOLD_UNIT = r"(?:s\s*(?:\^?\s*[-−]\s*1)|1\s*/\s*s|/\s*s|每秒|m\s*/\s*s|米\s*[/每]\s*秒|km\s*/\s*h|公里\s*[/每]\s*小时)"
 THRESHOLD = re.compile(
     rf"(?:阈值|门槛|门限|警戒值|达到(?:或超过)?|大于(?:或|并)?等于|不低于|至少为|>=|≥|超阈值?)"
-    rf"\s*(?:从\s*{NUMBER}\s*)?(?:提高|提升|上升|降低|下降|调高|调低|调整|改|设|调|降|升|切换)?"
+    rf"\s*(?:从\s*-?{NUMBER}\s*)?(?:提高|提升|上升|降低|下降|调高|调低|调整|改|设|调|降|升|切换)?"
     rf"\s*(?:为|成|到|至|是|取|=|:)?\s*(-?{NUMBER})\s*({THRESHOLD_UNIT})?", re.I)
-VALUE_WITH_UNIT = re.compile(rf"({NUMBER})\s*({THRESHOLD_UNIT})(?![a-z0-9])", re.I)
+VALUE_WITH_UNIT = re.compile(rf"(-?{NUMBER})\s*({THRESHOLD_UNIT})(?![a-z0-9])", re.I)
 MIN_POINTS = re.compile(
     r"(?:至少|最少|连续|持续|保留|不少于)(?:连续|持续|点数|样本数|不少于|至少)?\s*(?:为|改为)?\s*"
     r"(\d+|[一二两三四五六七八九十]+)\s*(?:个\s*)?(?:采样点|样本点?|时次|观测点|点|帧)")
@@ -220,7 +220,8 @@ def _formula_bindings(text, previous):
         fields.update(formula_label="动压", formula_unit="Pa")
     elif re.search(r"单位质量(?:的)?动能|比动能", text):
         fields.update(formula="0.5 * low * low", formula_label="单位质量动能", formula_unit="J/kg")
-    is_formula = fields or explicit or "自定义指标" in text or "新指标" in text or (label and unit)
+    derived = re.search(r"公式|均方根|平方|立方|开方|次方|开平方|两层(?:的)?风速(?:的)?(?:平均|差|之和|之比)|两层(?:的)?平均风速|自定义指标|新指标", text)
+    is_formula = fields or explicit or derived or (label and unit)
     if not is_formula:
         return {}
     fields["metric"] = "formula"
@@ -250,7 +251,7 @@ def _prompt_bindings(prompt, previous, step_seconds):
         raise CompileError("unsupported_ranking", "当前生成全部达阈事件。复盘页会标示最长段，可点击该段查看观测。")
     if re.search(r"小于|低于|严格大于|大于(?!或?等于)|(?<!或)超过|>(?!=)|<", text.replace("不低于", "")):
         raise CompileError("unsupported_comparison", "当前复盘按“达到或超过（≥）”筛选。请确认采用这一口径并重述阈值。")
-    if re.search(r"降水|降雨|湿度|气温|温度|气压|预测|反演|降雪|能见度", text):
+    if re.search(r"降水|降雨|湿度|气温|温度|气压|预测|反演|降雪|能见度|台风路径", text):
         raise CompileError("unsupported_request", "本工作台以实测风速、风向和层距为输入，可计算风速、切变和派生指标。" + EXAMPLE)
     fields = _formula_bindings(text, previous)
     switch = re.split(r"(?:切换|换|改)(?:成|为)", text)[-1]
@@ -304,7 +305,7 @@ def _prompt_bindings(prompt, previous, step_seconds):
     threshold = THRESHOLD.search(text) or VALUE_WITH_UNIT.search(text)
     if not threshold and previous:
         threshold = re.fullmatch(rf"\s*(?:把它|那|再)?(?:改[成为到]|换[成为]|调[至到])?\s*"
-                                 rf"({NUMBER})\s*({THRESHOLD_UNIT})?\s*(?:呢|试试)?[。?？]?\s*", text, re.I)
+                                 rf"(-?{NUMBER})\s*({THRESHOLD_UNIT})?\s*(?:呢|试试)?[。?？]?\s*", text, re.I)
     delta = DELTA.search(text)
     if delta:
         if not previous or fields.get("metric", previous["metric"]) != previous["metric"]:
@@ -313,7 +314,7 @@ def _prompt_bindings(prompt, previous, step_seconds):
         direction, raw, unit = delta.groups()
         amount = float(raw)
         if unit == "%":
-            amount *= previous["threshold"] / 100
+            amount *= abs(previous["threshold"]) / 100
         elif metric == "formula":
             _formula_threshold_unit(unit, text[delta.end():], previous["formula_unit"])
         elif unit:
@@ -326,6 +327,8 @@ def _prompt_bindings(prompt, previous, step_seconds):
         if metric == "formula":
             declared = fields.get("formula_unit", (previous or {}).get("formula_unit"))
             _formula_threshold_unit(unit, text[threshold.end():], declared)
+            if not declared and unit:
+                fields["formula_unit"] = unit
             fields["threshold"] = float(threshold.group(1))
         elif not unit and re.match(r"\s*(?:[a-zA-Z%/]|公里|千米|摄氏|节|秒)", text[threshold.end():]):
             raise CompileError("wrong_unit", "可用阈值单位为 m/s、km/h 或 s⁻¹，请核对数值后的单位。")
@@ -483,7 +486,19 @@ def _model_messages(prompt, previous, heights, step_seconds):
         "缺少必要输入或无法满足需求时只返回“无法生成：”加具体原因，禁止编造参数。\n"
         "示例代码（数值仅供语法示例）\n" + example
     )
-    request = {"需求": prompt, "上版": previous, "可用实际高度_m": heights, "采样间隔_秒": step_seconds}
+    # Large radar files include hundreds of gates. Keep the exact requested/nearby
+    # gates in context; validate the answer against the full gate list after inference.
+    mentioned = [float(m.group(1)) for m in HEIGHT.finditer(unicodedata.normalize("NFKC", prompt))]
+    for pair in PAIR.finditer(unicodedata.normalize("NFKC", prompt).replace("–", "-")):
+        mentioned.extend(map(float, pair.groups()))
+    if previous:
+        mentioned.extend(x for x in (previous["lower_m"], previous["upper_m"]) if x is not None)
+    if len(heights) > 40:
+        nearby = {h for target in mentioned for h in sorted(heights, key=lambda x: abs(x - target))[:3]}
+        available = {"节选": sorted(nearby | set(heights[:3]) | set(heights[-2:])), "总层数": len(heights)}
+    else:
+        available = heights
+    request = {"需求": prompt, "上版": previous, "可用实际高度_m": available, "采样间隔_秒": step_seconds}
     return [{"role": "system", "content": instruction},
             {"role": "user", "content": json.dumps(request, ensure_ascii=False)}]
 
@@ -513,7 +528,7 @@ def compile_app(prompt, bundle, previous=None):
         for attempt in (1, 2):
             label = f"模型生成 · 第 {attempt} 轮"
             try:
-                response = agent.call_llm(messages, timeout=30)
+                response = agent.call_llm(messages, timeout=48)
             except llm.LlmError as exc:
                 notice = str(exc)
                 checks.append(_check(label, "failed", notice))
@@ -523,23 +538,19 @@ def compile_app(prompt, bundle, previous=None):
             try:
                 spec, program = read_source(candidate)
                 validate_spec(spec, heights)
-                if spec["metric"] == "formula" and not (previous and previous["metric"] == "formula"):
-                    if not fields.get("formula_label") or not fields.get("formula_unit"):
-                        raise CompileError("formula_metadata", "请明确新指标的名称和单位，然后重新生成。")
                 expected = fields
                 if previous and fields and fields.get("metric") != "formula":
                     expected = local_spec(fields, previous)
                 for key, value in expected.items():
-                    if spec[key] != value:
-                        raise ValueError(f"{LABELS[key]}应为 {value}，模型生成了 {spec[key]}。")
+                    if spec.get(key) != value:
+                        label_name = LABELS.get(key) or FORMULA_FIELDS[key]
+                        raise ValueError(f"{label_name}应为 {value}，模型生成了 {spec.get(key)}。")
                 detail = "自定义 metric 函数通过算术语法、观测变量和运行入口校验。" if spec["metric"] == "formula" else "ES 模块语法、组件绑定和参数通过校验。"
                 checks.append(_check(label, "passed", detail))
                 source, mode = program, "model"
                 break
-            except CompileError as exc:
-                notice = str(exc)
-                checks.append(_check(label, "failed", notice))
-                break
+            except CompileError:
+                raise
             except ValueError as exc:
                 notice = str(exc)
                 checks.append(_check(label, "failed", notice))
@@ -547,6 +558,9 @@ def compile_app(prompt, bundle, previous=None):
                                  {"role": "user", "content": "编译错误：" + notice + " 请修正后返回完整模块。"}])
     if not source:
         mode = "local_fallback" if ready else "local"
+        if fields.get("metric") == "formula" and "formula" not in fields:
+            raise CompileError("formula_required", "这次需求要生成新的计算公式。请启用可用的模型，或给出指标名、单位和使用 low/high/dz 的显式公式。"
+                               + ((" 模型诊断：" + notice) if notice else ""))
         try:
             spec = local_spec(fields, previous)
             validate_spec(spec, heights)

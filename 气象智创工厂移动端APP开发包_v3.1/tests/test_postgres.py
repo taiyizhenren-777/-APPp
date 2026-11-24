@@ -1,91 +1,37 @@
-import atexit
 import os
-import shutil
-import subprocess
 import sys
-import tempfile
-import time
 import unittest
+import uuid
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from server_util import Server  # noqa: E402
 
-PG_URL = os.environ.get(
-    "WS_PG_URL", "postgresql://ws:ws@127.0.0.1:5432/weather?sslmode=disable"
-)
+
+PG_URL = os.environ.get("WS_PG_URL", "").strip()
 
 
-def _try_connect() -> bool:
-    try:
-        import psycopg
-        conn = psycopg.connect(PG_URL, connect_timeout=3)
-        conn.close()
-        return True
-    except Exception:
-        return False
-
-
-_KEEPALIVE = None
-
-
-def _keep_wsl_alive() -> None:
-    global _KEEPALIVE
-    if _KEEPALIVE is not None:
-        return
-    try:
-        _KEEPALIVE = subprocess.Popen(
-            ["wsl", "-d", "Ubuntu-20.04", "bash", "-lc", "sleep 7200"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        atexit.register(lambda: _KEEPALIVE and _KEEPALIVE.terminate())
-    except Exception:
-        _KEEPALIVE = None
-
-
-def _start_wsl_postgres() -> None:
-    try:
-        subprocess.run(["wsl", "-d", "Ubuntu-20.04", "bash", "-lc",
-                        "sudo service postgresql start"],
-                       capture_output=True, timeout=60)
-        time.sleep(3)
-    except Exception:
-        pass
-
-
-def pg_available() -> bool:
-    _keep_wsl_alive()
-    if _try_connect():
-        return True
-    _start_wsl_postgres()
-    return _try_connect()
-
-
-def reset_schema() -> None:
-    import psycopg
-    last = None
-    for attempt in range(4):
-        try:
-            conn = psycopg.connect(PG_URL, autocommit=True, connect_timeout=8)
-            try:
-                conn.execute("DROP SCHEMA public CASCADE")
-                conn.execute("CREATE SCHEMA public")
-            finally:
-                conn.close()
-            return
-        except Exception as exc:
-            last = exc
-            _start_wsl_postgres()
-            time.sleep(2)
-    raise unittest.SkipTest("PostgreSQL 不可达：%s" % last)
-
-
-@unittest.skipUnless(pg_available(), "PostgreSQL 不可用，跳过云端数据库测试")
+@unittest.skipUnless(PG_URL, "设置 WS_PG_URL 可运行 PostgreSQL 测试")
 class PostgresTest(unittest.TestCase):
+    def isolated_server(self):
+        import psycopg
+        from psycopg import sql
+
+        schema = "weather_test_" + uuid.uuid4().hex
+        conn = psycopg.connect(PG_URL, autocommit=True, connect_timeout=8)
+        self.addCleanup(conn.close)
+        conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        self.addCleanup(conn.execute, sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+        parts = urlsplit(PG_URL)
+        query = dict(parse_qsl(parts.query))
+        query["options"] = (query.get("options", "") + " -c search_path=" + schema).strip()
+        return Server(database_url=urlunsplit(parts._replace(query=urlencode(query, quote_via=quote))))
+
     def test_full_api_on_postgres(self):
-        reset_schema()
-        server = Server(database_url=PG_URL)
+        server = self.isolated_server()
         try:
             server.wait()
             _status, payload = server.get("/api/bootstrap")
@@ -139,8 +85,7 @@ class PostgresTest(unittest.TestCase):
             server.stop()
 
     def test_second_user_isolated_on_postgres(self):
-        reset_schema()
-        server = Server(database_url=PG_URL)
+        server = self.isolated_server()
         try:
             server.wait()
             import json
