@@ -39,7 +39,14 @@ class AuthUiTest(unittest.TestCase):
             proc = subprocess.run([NODE, RUNNER, json.dumps(payload)],
                                   capture_output=True, timeout=240)
             data = json.loads(proc.stdout.decode("utf-8", "replace"))
-            self.assertTrue(data["ok"], data.get("errors"))
+            # The initial session check has no cookie. Every other browser error still fails the test.
+            unexpected = [error for error in data["errors"] if not (
+                error.get("label") == "auth-screen" and error.get("type") == "log"
+                and error.get("source") == "network" and " 401 " in error.get("message", "")
+                and error.get("location", "").rpartition(":")[0] == server.base + "/api/auth/me"
+            )]
+            self.assertEqual(unexpected, [])
+            self.assertEqual([step for step in data["results"] if not step["ok"]], [])
             results = {item["label"]: item.get("value") for item in data["results"]}
             auth_state = json.loads(results["auth-screen"])
             self.assertTrue(auth_state["auth"])
