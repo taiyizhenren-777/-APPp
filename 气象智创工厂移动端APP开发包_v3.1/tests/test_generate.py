@@ -63,6 +63,19 @@ class GenerateTest(unittest.TestCase):
         self.assertEqual(app["name"], "风电场轮毂功率推演")
         self.assertEqual(app["preset_id"], "windpower")
 
+    def test_selected_template_executes_edited_thresholds(self):
+        default = generate.build_app(preset_id="shear")
+        app = generate.build_app(preset_id="shear", prompt=generate.PRESETS[1]["prompt"] +
+                                 "风速大于 40 m/s，切变阈值 0.05 s⁻¹", strict=True)
+        self.assertEqual(app["thresholds"], {"wind": 40.0, "shear": 0.05})
+        self.assertEqual(app["operators"]["wind"], ">")
+        self.assertGreater(default["threshold_check"]["wind"]["hits"], app["threshold_check"]["wind"]["hits"])
+        result = generate.run_workflow(app["workflow"], app["dataset_id"])
+        for output in result["outputs"].values():
+            key = generate.THRESHOLD_COMPONENTS.get(output["component"])
+            if key:
+                self.assertEqual(output["result"]["hits"], app["threshold_check"][key]["hits"])
+
     def test_describe_steps(self):
         app = generate.build_app(preset_id="lowalt")
         steps = generate.describe_steps(app)
@@ -130,6 +143,27 @@ class GenerateTest(unittest.TestCase):
         workflow = generate.save_workflow("测试工作流", dsl)
         row = db.query_one("SELECT * FROM workflows WHERE id = ?", (workflow["id"],))
         self.assertEqual(row["name"], "测试工作流")
+
+
+class TemplateRuleTest(unittest.TestCase):
+    def test_unsupported_clause_never_silently_runs(self):
+        for prompt in ("切变阈值 0.02 s-2", "风速超过 8 m/s²", "只看 127 米，风速阈值 6 m/s",
+                       "阈值调整到 12", "风速阈值 8 m/s，明天强风预报", "风速阈值 8 m/s，风速阈值 9 m/s"):
+            with self.subTest(prompt=prompt), self.assertRaises(generate.UnsupportedTemplate):
+                generate.build_app(preset_id="shear", prompt=prompt, strict=True)
+
+    def test_missing_values_and_exact_threshold(self):
+        data = {"kind": "dbs", "heights": [10, 20], "metrics": {"wind": [[999, None], [0, 0], [0, 5]]}}
+        levels = {"wind": 5, "shear": 0.5}
+        result = generate.threshold_readback(data, levels, {"wind": ">", "shear": "≥"})
+        self.assertEqual(result["wind"], {"peak": 5, "valid": 2, "hits": 0})
+        self.assertEqual(result["shear"], {"peak": 0.5, "valid": 2, "hits": 1})
+        data["metrics"]["wind"] = [[999, None]]
+        for component, key in generate.THRESHOLD_COMPONENTS.items():
+            check = generate.component_result(component, data)
+            self.assertEqual(check["status"], "empty")
+            self.assertIsNone(check["max_" + key])
+            self.assertEqual(check["valid"], 0)
 
 
 if __name__ == "__main__":

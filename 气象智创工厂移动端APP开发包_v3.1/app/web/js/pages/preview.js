@@ -3,7 +3,7 @@ import { state } from "../store.js";
 import { el, toast } from "../ui.js";
 import {
   buildRiskSeries, buildShearGrid, drawDualLine, drawEmpty, drawPolar,
-  drawProfile, drawRisk, drawShearMatrix, drawSpatial, drawTimeHeight, isValid,
+  drawProfile, drawRisk, drawShearMatrix, drawSpatial, drawTimeHeight, isValid, maxValid,
 } from "../charts/core.js";
 
 function nearest(values, target) {
@@ -149,12 +149,14 @@ export default {
 
     function buildKpis() {
       const app = ui.app;
+      ui.el.thresholds = el("div", { class: "small" });
       return el("div", { class: "card" }, [
         el("div", { class: "toolbar", style: "justify-content:space-between" }, [
           el("div", { class: "small muted", text:
-            `场景 ${app.scenario} · 大风阈值 ${app.thresholds.wind} m/s · 切变阈值 ${app.thresholds.shear} 1/s` }),
+            `场景 ${app.scenario} · 当前时次阈值判读` }),
           el("div", { class: "toolbar" }, [ui.el.slider, ui.el.time]),
         ]),
+        ui.el.thresholds,
         el("div", { class: "chips", style: "margin-top:8px" },
           app.components.map((component) => el("span", { class: "chip2", text: component }))),
       ]);
@@ -177,6 +179,10 @@ export default {
           canvas.remove();
           card.appendChild(note);
         }
+        if (chart.type === "risk") {
+          card.appendChild(el("p", { class: "small muted",
+            text: "参考指数采用风速 20 m/s 和相邻层梯度 0.05 s⁻¹ 归一化。当前时次的自设阈值判读见页首。" }));
+        }
         grid.appendChild(card);
         ui.charts.push({ chart, canvas, note });
       }
@@ -188,9 +194,20 @@ export default {
 
     function render() {
       if (!ui.payload) return;
-      if (ui.el.time) ui.el.time.textContent = ui.payload.times[ui.idx] || "--";
+      if (ui.el.time) ui.el.time.textContent = ui.payload.times?.[ui.idx] || "--";
       const heights = ui.payload.heights || [];
       const wind = ui.payload.metrics.wind || [];
+      if (ui.el.thresholds) {
+        const limits = ui.app.thresholds || { wind: 12, shear: 0.02 };
+        const checks = [["wind", "最大风速", "m/s", maxValid(wind[ui.idx])],
+          ["shear", "相邻层最大风速梯度", "s⁻¹", maxValid(ui.shear[ui.idx])]];
+        ui.el.thresholds.textContent = checks.map(([key, label, unit, peak]) => {
+          const op = ui.app.operators?.[key] || "≥";
+          const hit = op === ">" ? peak > limits[key] : peak >= limits[key];
+          const status = peak === null ? "观测不足" : (hit ? "触发" : "未触发");
+          return `${label} ${op} ${limits[key]} ${unit}：${status}`;
+        }).join(" · ");
+      }
       for (const item of ui.charts) {
         const { chart, canvas, note } = item;
         if (chart.type === "barb") {

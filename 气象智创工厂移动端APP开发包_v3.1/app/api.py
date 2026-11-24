@@ -1034,7 +1034,10 @@ def h_generate(match, query, body, headers):
             wizard_id=request.get("wizard_id"),
             prompt=request.get("prompt"),
             dataset_id=request.get("dataset_id"),
+            strict=True,
         )
+    except generate.UnsupportedTemplate as exc:
+        raise ApiError(400, "studio_required", str(exc))
     except ValueError as exc:
         raise ApiError(400, "generate_failed", str(exc))
     return 200, ok({"app": app, "steps": generate.describe_steps(app)})
