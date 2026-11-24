@@ -2,9 +2,24 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { analyze, verifyPhysics } from "../app/web/js/studio-engine.js";
 import { exportHtml } from "../app/web/js/studio-export.js";
+import { drawProfile, isValid } from "../app/web/js/charts/core.js";
 
 const load = day => JSON.parse(fs.readFileSync(new URL("../app/seed/dbs_2026-09-0" + day + ".json", import.meta.url)));
 const day = load(2);
+// The vertical preview for 12:40 must start a new stroke above 195 missing layers.
+const row = day.metrics.wind[76];
+const strokes = [];
+const dots = [];
+const context = new Proxy({
+  moveTo: () => strokes.push("move"), lineTo: () => strokes.push("line"),
+  arc: (x, y) => dots.push([x, y]),
+}, { get: (target, key) => target[key] ?? (() => {}) });
+globalThis.window = { devicePixelRatio: 1 };
+drawProfile({ style: {}, getContext: () => context }, { heights: day.heights, values: row });
+const layers = row.flatMap((v, i) => isValid(v) ? [i] : []);
+assert.equal(layers[layers.indexOf(89) + 1], 285);
+assert.deepEqual(strokes, layers.map((h, i) => i && h === layers[i - 1] + 1 ? "line" : "move"));
+assert.equal(dots.length, layers.length);
 const base = {
   title: "风廓线复盘", metric: "vector_shear", lower_m: 127, upper_m: 142,
   threshold: 0.020, min_samples: 1, start_time: "", end_time: "",

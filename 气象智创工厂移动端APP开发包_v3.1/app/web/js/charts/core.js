@@ -755,8 +755,12 @@ export function drawProfile(canvas, { heights, values, height = 300, title = "�
   values.forEach((value, index) => {
     if (!isValid(value)) return;
     max = Math.max(max, value);
-    points.push({ value, height: heights[index] });
+    points.push({ value, height: heights[index], layer: index });
   });
+  if (!points.length) {
+    drawEmpty(canvas, "本帧无有效风速观测", height);
+    return;
+  }
   max = Math.max(1, Math.ceil(max / 5) * 5);
   const hMin = heights[0];
   const hMax = heights[heights.length - 1];
@@ -777,7 +781,8 @@ export function drawProfile(canvas, { heights, values, height = 300, title = "�
   points.forEach((point, index) => {
     const x = xFor(point.value);
     const y = yFor(point.height);
-    if (index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    if (index && point.layer === points[index - 1].layer + 1) ctx.lineTo(x, y);
+    else ctx.moveTo(x, y);
   });
   ctx.stroke();
   ctx.fillStyle = "rgba(56,189,248,.5)";
