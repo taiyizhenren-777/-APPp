@@ -1001,7 +1001,11 @@ def h_studio_compile(match, query, body, headers):
     except (OSError, ValueError) as exc:
         raise ApiError(422, "dataset_unavailable", "数据文件无法读取，请重新导入。") from exc
     try:
-        result = studio.compile_app(request.get("prompt"), bundle, request.get("previous"))
+        if "parameters" in request:
+            result = studio.retune(bundle, request.get("previous"), request["parameters"])
+        else:
+            result = studio.compile_app(request.get("prompt"), bundle, request.get("previous"),
+                                        local_only=request.get("local_only") is True)
     except studio.CompileError as exc:
         raise ApiError(422, exc.code, str(exc)) from exc
     except ValueError as exc:

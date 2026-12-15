@@ -27,6 +27,30 @@ class FinalsCompilerTest(unittest.TestCase):
         self.assertEqual(studio.read_source(result["source"])[0], spec)
         return spec
 
+    def test_retune_validates_bindings_and_reemits_the_module(self):
+        spec = self.compile("127–142 米风切变，阈值0.02 s⁻¹")
+        result = studio.retune(self.bundle, spec, {"threshold": 0.03, "min_samples": 2})
+        self.assertEqual(result["mode"], "tuned")
+        self.assertEqual(studio.read_source(result["source"])[0], dict(spec, threshold=0.03, min_samples=2))
+        self.assertEqual({c["field"] for c in result["changes"]}, {"threshold", "min_samples"})
+        self.assertEqual(spec["threshold"], .02)
+        for invalid in (None, {}, {"title": "x"}, {"threshold": float("inf")}, {"upper_m": None},
+                        {"lower_m": 159}, {"min_samples": 0}, {"start_time": "24:00"}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                studio.retune(self.bundle, spec, invalid)
+        with self.assertRaisesRegex(ValueError, "风向"):
+            studio.retune(dict(self.bundle, metrics={"wind": [[5]]}), spec, {"threshold": 0.025})
+
+    def test_local_only_bypasses_the_model_and_preserves_single_level_formula(self):
+        with patch.object(studio.agent, "llm_ready", side_effect=AssertionError("unexpected model lookup")):
+            first = studio.compile_app("127米动压，空气密度1.225 kg/m³，阈值40 Pa", self.bundle, local_only=True)
+        self.assertEqual(first["mode"], "local")
+        revised = studio.retune(self.bundle, first["spec"], {"lower_m": 142, "threshold": 50})
+        self.assertEqual(revised["spec"]["formula"], first["spec"]["formula"])
+        self.assertIsNone(revised["spec"]["upper_m"])
+        with self.assertRaisesRegex(ValueError, "层数"):
+            studio.retune(self.bundle, first["spec"], {"upper_m": 142})
+
     def test_explicit_replacement_and_pasted_timestamps(self):
         initial = self.compile("127–142 米风切变，阈值 20×10⁻³ s⁻¹，时段 03:00:00–04:40:00")
         self.assertEqual((initial["threshold"], initial["start_time"], initial["end_time"]), (.02, "03:00", "04:40"))

@@ -528,10 +528,20 @@ def local_spec(fields, previous):
     return spec
 
 
-def _model_messages(prompt, previous, heights, step_seconds):
-    example = emit_source({"title": TITLES["vector_shear"], "metric": "vector_shear",
-                           "lower_m": 127, "upper_m": 142, "threshold": 0.02, "min_samples": 1,
-                           "start_time": "", "end_time": ""})
+def _model_messages(prompt, previous, heights, step_seconds, fields):
+    # Small local models often copy the shape of the example, especially upper_m
+    # and the entry point. Pick the correct interface, using unrelated sample inputs.
+    metric = fields.get("metric") or (previous or {}).get("metric") or "vector_shear"
+    template = {"title": TITLES.get(metric, "示例指标复盘"), "metric": metric,
+                "lower_m": 50, "upper_m": 80, "threshold": 0.02, "min_samples": 1,
+                "start_time": "", "end_time": ""}
+    if metric == "wind_speed":
+        template.update(upper_m=None, threshold=5)
+    elif metric == "formula":
+        paired = fields.get("upper_m", (previous or {}).get("upper_m")) is not None
+        template.update(upper_m=80 if paired else None, threshold=4, formula_unit="m/s",
+                        formula_label="示例指标", formula="0.8 * low + 0.2 * high" if paired else "1.1 * low")
+    example = emit_source(template)
     instruction = (
         "你是气象复盘应用代码生成器。只输出一个 ES module，遵守示例的 import、export 与 run 函数。"
         "两层水平风矢量切变为 vector_shear，阈值 s⁻¹；"
@@ -561,7 +571,11 @@ def _model_messages(prompt, previous, heights, step_seconds):
         available = {"节选": sorted(nearby | set(heights[:3]) | set(heights[-2:])), "总层数": len(heights)}
     else:
         available = heights
-    request = {"需求": prompt, "上版": previous, "可用实际高度_m": available, "采样间隔_秒": step_seconds}
+    bindings = {k: v for k, v in fields.items() if k not in ("formula", "expression")}
+    request = {"需求": prompt, "上版": previous, "可用实际高度_m": available, "采样间隔_秒": step_seconds,
+               "必须保持的参数": bindings}
+    if fields.get("formula"):
+        request["metric 函数的 return 表达式"] = fields["formula"]
     return [{"role": "system", "content": instruction},
             {"role": "user", "content": json.dumps(request, ensure_ascii=False)}]
 
@@ -570,7 +584,7 @@ def _check(name, status, detail):
     return {"name": name, "status": status, "detail": detail}
 
 
-def compile_app(prompt, bundle, previous=None):
+def compile_app(prompt, bundle, previous=None, *, local_only=False):
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 2000:
         raise CompileError("invalid_prompt", "需求应为 1–2000 字。")
     heights = bundle.get("heights") or []
@@ -581,13 +595,11 @@ def compile_app(prompt, bundle, previous=None):
     _verify_date(prompt, bundle.get("times", []))
     step_seconds = _cadence(bundle)
     fields = _prompt_bindings(prompt, previous, step_seconds)
-    ready, reason = agent.llm_ready()
+    ready, reason = (False, "已选择本地规则。") if local_only else agent.llm_ready()
     checks = []
     source, model, mode, notice = "", "", "local", ""
     if ready:
-        messages = _model_messages(prompt, previous, heights, step_seconds)
-        if fields.get("formula"):
-            messages[0]["content"] += "\n本次需求明确给出的算术绑定为 " + fields["formula"] + "。"
+        messages = _model_messages(prompt, previous, heights, step_seconds, fields)
         for attempt in (1, 2):
             label = f"模型生成 · 第 {attempt} 轮"
             try:
@@ -644,6 +656,31 @@ def compile_app(prompt, bundle, previous=None):
     if spec["metric"] == "vector_shear" and not bundle.get("metrics", {}).get("dir"):
         raise CompileError("missing_direction", "所选数据缺少风向，无法计算矢量切变。可改为单层风速复盘。")
     checks.append(_check("数据绑定", "passed", "已核对实际高度、指标、阈值单位和日内时窗。"))
+    return _compiled(spec, source, mode, model, checks, notice, previous)
+
+
+def retune(bundle, previous, parameters):
+    """Direct manipulation uses validated bindings without asking a model to reinterpret a number."""
+    validate_spec(previous)
+    allowed = {"lower_m", "upper_m", "threshold", "min_samples", "start_time", "end_time"}
+    if not isinstance(parameters, dict) or not parameters or set(parameters) - allowed:
+        raise ValueError("对照实验仅可修改高度、阈值、连续点数和时窗。")
+    spec = dict(previous, **parameters)
+    if (spec["upper_m"] is None) != (previous["upper_m"] is None):
+        raise ValueError("对照实验必须保留指标原有的高度层数。")
+    if bundle.get("kind") != "dbs" or not (bundle.get("metrics") or {}).get("wind"):
+        raise ValueError("请选择带风速矩阵的 DBS 数据。")
+    if spec["metric"] == "vector_shear" and not bundle["metrics"].get("dir"):
+        raise ValueError("矢量风切变需要风向。")
+    validate_spec(spec, bundle["heights"])
+    source = emit_source(spec)
+    read_source(source)
+    checks = [_check("对照实验", "passed", "保留原指标和函数，在当前数据上核对实际层高、阈值与时窗。"),
+              _check("本地编译", "passed", "已重新绑定计算模块并回读源码。")]
+    return _compiled(spec, source, "tuned", "", checks, "手动参数试算，未请求模型。", previous)
+
+
+def _compiled(spec, source, mode, model, checks, notice, previous):
     shown_fields = dict(LABELS, formula_label="指标名称", formula_unit="指标单位", formula="计算公式")
     changes = [{"field": key, "label": label, "before": previous.get(key), "after": spec.get(key)}
                for key, label in shown_fields.items() if previous and previous.get(key) != spec.get(key)]

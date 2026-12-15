@@ -1,0 +1,136 @@
+[
+  {
+    "prompt": "分析 127–142 米矢量风切变，阈值 0.020 s⁻¹。",
+    "mode": "model",
+    "model": "qwen2.5-coder-1.5b-instruct",
+    "checks": [
+      {
+        "name": "模型生成 · 第 1 轮",
+        "status": "passed",
+        "detail": "ES 模块语法、组件绑定和参数通过校验。"
+      },
+      {
+        "name": "数据绑定",
+        "status": "passed",
+        "detail": "已核对实际高度、指标、阈值单位和日内时窗。"
+      }
+    ],
+    "seconds": 9.06,
+    "source": "import { analyze } from \"./studio-engine.js\";\n\nexport const spec = {\n  \"title\": \"风切变事件复盘\",\n  \"metric\": \"vector_shear\",\n  \"lower_m\": 127.0,\n  \"upper_m\": 142.0,\n  \"threshold\": 0.02,\n  \"min_samples\": 1,\n  \"start_time\": \"\",\n  \"end_time\": \"\"\n};\n\nexport function run(bundle) {\n  return analyze(bundle, spec);\n}\n"
+  },
+  {
+    "prompt": "只把阈值改为0.030，其他不变",
+    "mode": "model",
+    "model": "qwen2.5-coder-1.5b-instruct",
+    "checks": [
+      {
+        "name": "模型生成 · 第 1 轮",
+        "status": "passed",
+        "detail": "ES 模块语法、组件绑定和参数通过校验。"
+      },
+      {
+        "name": "数据绑定",
+        "status": "passed",
+        "detail": "已核对实际高度、指标、阈值单位和日内时窗。"
+      }
+    ],
+    "seconds": 6.52,
+    "source": "import { analyze } from \"./studio-engine.js\";\n\nexport const spec = {\n  \"title\": \"风切变事件复盘\",\n  \"metric\": \"vector_shear\",\n  \"lower_m\": 127.0,\n  \"upper_m\": 142.0,\n  \"threshold\": 0.030,\n  \"min_samples\": 1,\n  \"start_time\": \"\",\n  \"end_time\": \"\"\n};\n\nexport function run(bundle) {\n  return analyze(bundle, spec);\n}\n",
+    "previous": 0
+  },
+  {
+    "prompt": "分析 127 米风速，阈值 8 m/s，至少连续 2 个时次。",
+    "mode": "model",
+    "model": "qwen2.5-coder-1.5b-instruct",
+    "checks": [
+      {
+        "name": "模型生成 · 第 1 轮",
+        "status": "passed",
+        "detail": "ES 模块语法、组件绑定和参数通过校验。"
+      },
+      {
+        "name": "数据绑定",
+        "status": "passed",
+        "detail": "已核对实际高度、指标、阈值单位和日内时窗。"
+      }
+    ],
+    "seconds": 6.86,
+    "source": "import { analyze } from \"./studio-engine.js\";\n\nexport const spec = {\n  \"title\": \"风速超阈复盘\",\n  \"metric\": \"wind_speed\",\n  \"lower_m\": 127.0,\n  \"min_samples\": 2,\n  \"threshold\": 8.0,\n  \"upper_m\": null,\n  \"start_time\": \"\",\n  \"end_time\": \"\"\n};\n\nexport function run(bundle) {\n  return analyze(bundle, spec);\n}\n"
+  },
+  {
+    "prompt": "分析 127 米的动压，空气密度取 1.225 kg/m³，阈值 40 Pa。",
+    "mode": "model",
+    "model": "qwen2.5-coder-1.5b-instruct",
+    "checks": [
+      {
+        "name": "模型生成 · 第 1 轮",
+        "status": "passed",
+        "detail": "自定义 metric 函数通过算术语法、观测变量和运行入口校验。"
+      },
+      {
+        "name": "数据绑定",
+        "status": "passed",
+        "detail": "已核对实际高度、指标、阈值单位和日内时窗。"
+      }
+    ],
+    "seconds": 10.26,
+    "source": "import { analyze } from \"./studio-engine.js\";\n\nexport const spec = {\n  \"title\": \"动压复盘\",\n  \"metric\": \"formula\",\n  \"lower_m\": 127.0,\n  \"upper_m\": null,\n  \"threshold\": 40.0,\n  \"min_samples\": 1,\n  \"start_time\": \"\",\n  \"end_time\": \"\",\n  \"formula_unit\": \"Pa\",\n  \"formula_label\": \"动压\",\n  \"formula\": \"0.5 * 1.225 * low * low\",\n  \"expression\": [\n    \"*\",\n    [\n      \"*\",\n      [\n        \"*\",\n        0.5,\n        1.225\n      ],\n      \"low\"\n    ],\n    \"low\"\n  ]\n};\n\nexport function metric(low, high, dz) {\n  return 0.5 * 1.225 * low * low;\n}\n\nexport function run(bundle) {\n  return analyze(bundle, spec, metric);\n}\n"
+  },
+  {
+    "prompt": "分析 127–142 米，指标名为双层均方根风速，单位 m/s，公式 Math.sqrt((low*low+high*high)/2)，阈值 8 m/s，至少连续 2 个时次。",
+    "mode": "model",
+    "model": "qwen2.5-coder-1.5b-instruct",
+    "checks": [
+      {
+        "name": "模型生成 · 第 1 轮",
+        "status": "passed",
+        "detail": "自定义 metric 函数通过算术语法、观测变量和运行入口校验。"
+      },
+      {
+        "name": "数据绑定",
+        "status": "passed",
+        "detail": "已核对实际高度、指标、阈值单位和日内时窗。"
+      }
+    ],
+    "seconds": 11.72,
+    "source": "import { analyze } from \"./studio-engine.js\";\n\nexport const spec = {\n  \"title\": \"双层均方根风速复盘\",\n  \"metric\": \"formula\",\n  \"lower_m\": 127.0,\n  \"upper_m\": 142.0,\n  \"threshold\": 8.0,\n  \"min_samples\": 2,\n  \"start_time\": \"\",\n  \"end_time\": \"\",\n  \"formula_unit\": \"m/s\",\n  \"formula_label\": \"双层均方根风速\",\n  \"formula\": \"Math.sqrt((low * low + high * high) / 2)\",\n  \"expression\": [\n    \"sqrt\",\n    [\n      \"/\",\n      [\n        \"+\",\n        [\n          \"*\",\n          \"low\",\n          \"low\"\n        ],\n        [\n          \"*\",\n          \"high\",\n          \"high\"\n        ]\n      ],\n      2\n    ]\n  ]\n};\n\nexport function metric(low, high, dz) {\n  return Math.sqrt((low * low + high * high) / 2);\n}\n\nexport function run(bundle) {\n  return analyze(bundle, spec, metric);\n}\n"
+  },
+  {
+    "prompt": "分析127–142米两层风速差的绝对值，单位 m/s，阈值1 m/s。",
+    "mode": "model",
+    "model": "qwen2.5-coder-1.5b-instruct",
+    "checks": [
+      {
+        "name": "模型生成 · 第 1 轮",
+        "status": "passed",
+        "detail": "自定义 metric 函数通过算术语法、观测变量和运行入口校验。"
+      },
+      {
+        "name": "数据绑定",
+        "status": "passed",
+        "detail": "已核对实际高度、指标、阈值单位和日内时窗。"
+      }
+    ],
+    "seconds": 9.34,
+    "source": "import { analyze } from \"./studio-engine.js\";\n\nexport const spec = {\n  \"title\": \"分析127–142米两层风速差的绝对值，单位 m/s，阈值1 m/s\",\n  \"metric\": \"formula\",\n  \"lower_m\": 127.0,\n  \"upper_m\": 142.0,\n  \"threshold\": 1.0,\n  \"min_samples\": 1,\n  \"start_time\": \"\",\n  \"end_time\": \"\",\n  \"formula_unit\": \"m/s\",\n  \"formula_label\": \"绝对值\",\n  \"formula\": \"Math.abs(high - low)\",\n  \"expression\": [\n    \"abs\",\n    [\n      \"-\",\n      \"high\",\n      \"low\"\n    ]\n  ]\n};\n\nexport function metric(low, high, dz) {\n  return Math.abs(high - low);\n}\n\nexport function run(bundle) {\n  return analyze(bundle, spec, metric);\n}\n"
+  },
+  {
+    "prompt": "分析127–142米，指标叫双层均速，取两层风速的算术平均值，单位 m/s，阈值 9 m/s。",
+    "mode": "model",
+    "model": "qwen2.5-coder-1.5b-instruct",
+    "checks": [
+      {
+        "name": "模型生成 · 第 1 轮",
+        "status": "passed",
+        "detail": "自定义 metric 函数通过算术语法、观测变量和运行入口校验。"
+      },
+      {
+        "name": "数据绑定",
+        "status": "passed",
+        "detail": "已核对实际高度、指标、阈值单位和日内时窗。"
+      }
+    ],
+    "seconds": 8.84,
+    "source": "import { analyze } from \"./studio-engine.js\";\n\nexport const spec = {\n  \"title\": \"双层均速复盘\",\n  \"metric\": \"formula\",\n  \"lower_m\": 127,\n  \"upper_m\": 142,\n  \"threshold\": 9,\n  \"min_samples\": 1,\n  \"start_time\": \"\",\n  \"end_time\": \"\",\n  \"formula_unit\": \"m/s\",\n  \"formula_label\": \"双层均速\",\n  \"formula\": \"0.5 * (low + high)\",\n  \"expression\": [\n    \"*\",\n    0.5,\n    [\n      \"+\",\n      \"low\",\n      \"high\"\n    ]\n  ]\n};\n\nexport function metric(low, high, dz) {\n  return 0.5 * (low + high);\n}\n\nexport function run(bundle) {\n  return analyze(bundle, spec, metric);\n}\n"
+  }
+]
