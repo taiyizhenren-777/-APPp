@@ -102,7 +102,7 @@ export default {
 
       function repaint(fill) {
         const info = currentProvider();
-        keyHint.textContent = info.key_hint || "";
+        keyHint.textContent = (info.key_hint || "") + "　已保存的密钥仅用于原服务商与接口地址。";
         if (fill) {
           endpoint.value = info.base || "";
           model.value = info.model || "";
@@ -112,7 +112,11 @@ export default {
         resolved.textContent = url ? `实际请求：POST ${url}` : "";
       }
 
-      provider.addEventListener("change", () => repaint(true));
+      provider.addEventListener("change", () => {
+        key.value = "";
+        key.placeholder = "按需填写当前服务商的密钥";
+        repaint(true);
+      });
       endpoint.addEventListener("input", () => repaint(false));
       repaint(false);
       if (!provider.value) provider.value = "deepseek";
@@ -496,7 +500,7 @@ export default {
       return el("div", { class: "card" }, [
         el("h3", { class: "card-title", text: "关于" }),
         el("div", { class: "stat-row" }, [
-          stat("版本", ui.settings.app_version || "3.1.0"),
+          stat("版本", ui.settings.app_version || "—"),
           stat("数据后端", ui.cloud ? "PostgreSQL" : "SQLite"),
           stat("数据集", String(counts.datasets || 0)),
           stat("计划", String(counts.plans || 0)),

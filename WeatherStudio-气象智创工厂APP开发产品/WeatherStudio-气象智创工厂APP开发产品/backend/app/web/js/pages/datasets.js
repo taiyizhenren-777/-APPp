@@ -23,7 +23,7 @@ function shortRange(item) {
 export default {
   title: "数据管理",
   async mount(root) {
-    const page = el("div", { class: "page" });
+    const page = el("div", { class: "page dataset-library" });
     root.appendChild(page);
 
     let rows = [];
@@ -50,7 +50,7 @@ export default {
           el("h2", { class: "page-title", text: "数据管理" }),
           el("p", {
             class: "page-desc",
-            text: "导入自己的 CSV / Excel，管理内置与导入的数据集；999 与 0.0 严格区分。",
+            text: "导入 CSV、Excel、DBS 或 PPI JSON。保留实测零值，单独标记缺测。",
           }),
         ]),
         el("div", { class: "toolbar" }, [
@@ -99,7 +99,7 @@ export default {
       }
       for (const item of sorted) tbody.appendChild(buildRow(item));
 
-      return el("div", { class: "card" }, [
+      return el("div", { class: "card dataset-list" }, [
         el("div", { class: "table-wrap" }, [
           el("table", { class: "table" }, [
             el("thead", {}, [el("tr", {}, [
@@ -127,11 +127,13 @@ export default {
           disabled: isCurrent,
           onclick: () => setCurrent(item),
         }),
+        item.kind === "dbs" ? el("a", { class: "btn sm", text: "生成应用",
+          href: "#/studio?dataset=" + encodeURIComponent(item.id) }) : null,
         el("button", { class: "btn sm", text: "详情", onclick: () => showDetail(item) }),
         el("button", { class: "btn sm", text: "改名", onclick: () => rename(item) }),
         el("button", { class: "btn sm danger", text: "删除", onclick: () => remove(item) }),
       ]);
-      return el("tr", {}, [
+      return el("tr", { class: isCurrent ? "is-current" : "" }, [
         el("td", {}, [
           el("div", { text: item.name, style: "font-weight:600" }),
           el("div", { class: "small muted", text: `#${item.id}` }),
@@ -143,13 +145,13 @@ export default {
             text: item.origin === "builtin" ? "内置" : "导入",
           }),
         ]),
-        el("td", { class: "num", text: `${item.rows} × ${item.cols}` }),
-        el("td", { class: "mono small", text: shortRange(item) }),
+        el("td", { class: "num", "data-label": "规模", text: `${item.rows} × ${item.cols}` }),
+        el("td", { class: "mono small", "data-label": "时间", text: shortRange(item) }),
         el("td", {
-          class: "small",
+          class: "small", "data-label": "高度 / 距离",
           text: item.height_min != null ? `${item.height_min} ~ ${item.height_max}` : "--",
         }),
-        el("td", { class: "num", text: pct(item.missing_rate) }),
+        el("td", { class: "num", "data-label": "缺测率", text: pct(item.missing_rate) }),
         el("td", {}, [actions]),
       ]);
     }
@@ -426,7 +428,7 @@ export default {
           el("label", { text: "数据集名称" }),
           el("input", { class: "input", value: ui.name, oninput: (event) => { ui.name = event.target.value; } }),
         ]);
-        controls.appendChild(kindField);
+        if (!["dbs_json", "scan_json"].includes(ui.kind)) controls.appendChild(kindField);
         controls.appendChild(nameField);
         previewBox.appendChild(controls);
 
@@ -444,7 +446,13 @@ export default {
               el("label", { text: label }), select,
             ]));
           };
-          if (ui.kind === "dbs_wide") {
+          if (ui.kind === "scan_json") {
+            mappingBox.append(el("p", { class: "small", text: "已识别 PPI 扫描 · " +
+              (preview.synthetic ? "合成数据 · " : "") + preview.metrics.join(" / ") + "。预览展示前几个距离门的径向风速。" }));
+          } else if (ui.kind === "dbs_json") {
+            mappingBox.append(el("p", { class: "small", text: "已识别 DBS 廓线 · " +
+              (preview.synthetic ? "合成数据 · " : "") + preview.metrics.join(" / ") + "。预览显示前几层风速。" }));
+          } else if (ui.kind === "dbs_wide") {
             ui.mapping.time_col = ui.mapping.time_col || headers[0];
             ui.mapping.metric = ui.mapping.metric || "wind";
             selectField("时间列", "time_col", headers[0]);
@@ -456,7 +464,7 @@ export default {
             mappingBox.appendChild(el("div", { class: "field" }, [
               el("label", { text: "说明" }),
               el("div", { class: "small muted",
-                text: "其余列按表头数字识别为高度层，自动排序；999/空值记为缺测。" }),
+                text: "每行一个日期和时刻。用 127m、142m 标注风速，也可用 ws-127m、wd-127m 按高度配对风速和风向。风速用 m/s，风向用度，999 或空值表示缺测。" }),
             ]));
           } else if (ui.kind === "dbs_long") {
             ui.mapping.time_col = ui.mapping.time_col || headers[0];
@@ -464,7 +472,13 @@ export default {
             ui.mapping.value_col = ui.mapping.value_col || headers[2] || headers[0];
             selectField("时间列", "time_col", headers[0]);
             selectField("高度列", "height_col", headers[1] || headers[0]);
-            selectField("数值列", "value_col", headers[2] || headers[0]);
+            selectField("风速列 (m/s)", "value_col", headers[2] || headers[0]);
+            const direction = ui.mapping.direction_col || "";
+            mappingBox.append(el("div", { class: "field" }, [
+              el("label", { text: "风向列 (°)" }),
+              el("select", { class: "input", onchange: e => { ui.mapping.direction_col = e.target.value; } },
+                [option("", "无风向，仅分析风速", direction), ...headers.map(h => option(h, h, direction))]),
+            ]));
           } else if (ui.kind === "scan") {
             ui.mapping.azimuth_col = ui.mapping.azimuth_col || headers[0];
             ui.mapping.distance_col = ui.mapping.distance_col || headers[1] || headers[0];

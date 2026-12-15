@@ -32,6 +32,18 @@ class AgentTest(unittest.TestCase):
         db.set_settings({"net_weather": weather, "net_literature": literature,
                          "net_datasource": datasource})
 
+    def test_model_key_is_bound_to_its_endpoint_and_separate_from_weather(self):
+        original = db.get_settings()
+        keystore.save({"api_key": "unit-test-ai", "qweather_key": "unit-test-weather"})
+        db.set_settings({"llm_provider": "ollama", "llm_endpoint": "http://127.0.0.1:11434/v1"})
+        self.assertEqual(agent.llm_config()["key"], "")
+        self.assertEqual(keystore.mask_key(), "")
+        db.set_settings({"llm_provider": "deepseek", "llm_endpoint": original["llm_endpoint"]})
+        self.assertEqual(agent.llm_config()["key"], "unit-test-ai")
+        keystore.clear()
+        self.assertEqual(keystore.api_key(), "")
+        self.assertEqual(keystore.qweather_key(), "unit-test-weather")
+
     def test_extract_place(self):
         self.assertEqual(agent.extract_place("青岛现在风速"), "青岛")
         self.assertEqual(agent.extract_place("请帮我查一下上海洋山港现在的海浪"), "上海洋山港")
@@ -77,10 +89,10 @@ class AgentTest(unittest.TestCase):
 
     def test_llm_reply_when_configured(self):
         self.set_net()
-        keystore.save({"api_key": "sk-test-123456"})
         db.set_settings({"llm_backend": "custom",
                          "llm_endpoint": "http://127.0.0.1:9/v1/chat",
                          "llm_model": "test-model"})
+        keystore.save({"api_key": "sk-test-123456"})
         fake = {"content": "这是大模型回答", "url": "http://127.0.0.1:9/v1/chat",
                 "model": "test-model", "latency_ms": 12}
         with mock.patch.object(llm, "chat", return_value=fake) as patched:
@@ -94,8 +106,8 @@ class AgentTest(unittest.TestCase):
 
     def test_llm_failure_falls_back_offline(self):
         self.set_net()
-        keystore.save({"api_key": "sk-test"})
         db.set_settings({"llm_backend": "custom", "llm_endpoint": "http://127.0.0.1:9/v1/chat"})
+        keystore.save({"api_key": "sk-test"})
         with mock.patch.object(llm, "chat", side_effect=llm.LlmError("认证失败（401）：Key 无效")):
             result = agent.chat("分析当前数据")
         self.assertTrue(result["offline"])

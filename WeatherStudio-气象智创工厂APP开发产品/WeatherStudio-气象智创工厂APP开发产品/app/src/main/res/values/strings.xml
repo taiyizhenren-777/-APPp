@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">气象智创工厂</string>
-    <string name="app_subtitle">WEATHER STUDIO 3.2</string>
-    <string name="logo_glyph">气</string>
+    <string name="app_subtitle">WEATHER STUDIO   /   3.3</string>
+    <string name="connect_title">连接你的观测数据</string>
     <string name="server_url_hint">工坊服务器</string>
     <string name="server_url_placeholder">https://你的域名 或 http://192.168.1.100:8080</string>
-    <string name="server_url_help">填写已部署的服务地址，或同一 Wi-Fi 下电脑的局域网地址。连接成功后会记住该地址。</string>
+    <string name="server_url_help">输入工坊服务地址。使用电脑演示时，请让两台设备接入同一网络，并填写电脑的局域网地址与端口。连接成功后会记住地址。</string>
     <string name="btn_connect">连接工坊</string>
 </resources>

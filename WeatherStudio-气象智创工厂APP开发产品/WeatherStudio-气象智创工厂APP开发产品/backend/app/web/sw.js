@@ -1,9 +1,12 @@
-const CACHE = "weather-studio-competition-1";
+const CACHE = "weather-studio-3.3.0-r8";
 const ASSETS = [
   "/",
   "/css/app.css",
   "/css/theme.css",
   "/css/studio.css",
+  "/css/workspace.css",
+  "/icons/mark.svg",
+  "/icons/station.webp",
   "/js/app.js",
   "/js/api.js",
   "/js/assistant.js",
@@ -13,6 +16,11 @@ const ASSETS = [
   "/js/store.js",
   "/js/studio-engine.js",
   "/js/studio-curtain.js",
+  "/js/studio-surface.js",
+  "/js/studio-lab.js",
+  "/js/studio-replay.js",
+  "/js/component-catalog.js",
+  "/js/component-view.js",
   "/js/studio-export.js",
   "/js/studio-verification.js",
   "/js/pages/studio.js",
@@ -49,7 +57,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)))
+      Promise.all(keys.filter((key) => key.startsWith("weather-studio-") && key !== CACHE).map((key) => caches.delete(key)))
     ).then(() => self.clients.claim())
   );
 });

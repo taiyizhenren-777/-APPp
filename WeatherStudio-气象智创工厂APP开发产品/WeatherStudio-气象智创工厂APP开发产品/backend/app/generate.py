@@ -6,11 +6,13 @@ import json
 import math
 import os
 import re
+import statistics
 from datetime import datetime
 
 import datasets
 import db
 import payload as P
+import studio_metric
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 COMPONENTS_PATH = os.path.join(APP_DIR, "seed", "components.json")
@@ -131,6 +133,29 @@ WIZARDS = [
 def load_components() -> list:
     with open(COMPONENTS_PATH, "r", encoding="utf-8") as fh:
         return json.load(fh)
+
+
+def saved_metrics() -> list:
+    """每份已保存的工坊应用提供一个选中版本，只向当前账号返回可移植的指标参数。"""
+    rows = db.query("SELECT id, config_json, dataset_id FROM apps WHERE user_id = ? ORDER BY created_at DESC",
+                    (db.current_user_id(),))
+    items = []
+    for row in rows:
+        try:
+            app = json.loads(row["config_json"])
+            if app["kind"] != "studio":
+                continue
+            current = app["studio_current"]
+            revisions = app["studio_versions"]
+            if type(current) is not int or current < 0 or not isinstance(revisions, list):
+                continue
+            params = {"version": current + 1, "spec": revisions[current]["spec"]}
+            studio_metric.validate(params)
+        except (ValueError, KeyError, IndexError, TypeError, OverflowError, RecursionError):
+            # 跳过没有有效指标的旧版应用，其余项目仍可使用。
+            continue
+        items.append({"id": row["id"], "dataset_id": row["dataset_id"], "params": params})
+    return items
 
 
 def component_index() -> dict:
@@ -351,31 +376,42 @@ def describe_steps(app: dict) -> list:
 def validate_workflow(dsl: dict) -> list:
     nodes = dsl.get("nodes") or []
     edges = dsl.get("edges") or []
+    if not isinstance(nodes, list) or not isinstance(edges, list):
+        raise ValueError("节点和连线应为列表")
     if not nodes:
         raise ValueError("工作流至少需要 1 个节点")
     if len(nodes) > 30:
         raise ValueError("节点不能超过 30 个")
     ids = []
     for node in nodes:
-        node_id = str(node.get("id") or "")
+        if not isinstance(node, dict) or not isinstance(node.get("id"), str):
+            raise ValueError("节点 id 需要字符串")
+        if not isinstance(node.get("params", {}), dict):
+            raise ValueError("节点参数应为对象")
+        node_id = node["id"]
         if not node_id:
             raise ValueError("存在缺少 id 的节点")
         if node_id in ids:
             raise ValueError("节点 id 重复：%s" % node_id)
-        if not str(node.get("component") or ""):
+        if not isinstance(node.get("component"), str) or not node["component"]:
             raise ValueError("节点 %s 缺少组件" % node_id)
         ids.append(node_id)
     known = component_index()
     for node in nodes:
-        if node["component"] not in known:
+        if node["component"] == studio_metric.COMPONENT:
+            studio_metric.validate(node.get("params"))
+        elif node["component"] not in known:
             raise ValueError("未知组件：%s" % node["component"])
     incoming = {node_id: 0 for node_id in ids}
     graph = {node_id: [] for node_id in ids}
     for edge in edges:
-        source = str(edge.get("from") or "")
-        target = str(edge.get("to") or "")
+        if not isinstance(edge, dict) or any(not isinstance(edge.get(k), str) for k in ("from", "to")):
+            raise ValueError("连线需要起点和终点 id")
+        source, target = edge["from"], edge["to"]
         if source not in incoming or target not in incoming:
             raise ValueError("连线引用了不存在的节点")
+        if target in graph[source]:
+            raise ValueError("请移除重复连线")
         graph[source].append(target)
         incoming[target] += 1
     queue = [node_id for node_id in ids if incoming[node_id] == 0]
@@ -395,6 +431,8 @@ def validate_workflow(dsl: dict) -> list:
 def component_result(component: str, payload_data: dict | None, params=None) -> dict:
     if not payload_data:
         return {"status": "empty", "message": "没有可用数据集"}
+    if component == studio_metric.COMPONENT:
+        return studio_metric.run(payload_data, params)
     kind = payload_data.get("kind")
     times = payload_data.get("times") or []
     heights = payload_data.get("heights") or []
@@ -402,7 +440,18 @@ def component_result(component: str, payload_data: dict | None, params=None) -> 
     rows = len(times) if kind != "scan" else len(payload_data.get("azimuths") or [])
     cols = len(heights) if kind != "scan" else len(payload_data.get("gates") or [])
     if component in ("dbs-csv-reader", "ppi-csv-reader", "satellite-open-fusion-engine"):
-        return {"status": "ok", "rows": rows, "cols": cols, "kind": kind}
+        needs = {"dbs-csv-reader": "dbs", "ppi-csv-reader": "scan"}.get(component)
+        if needs and kind != needs:
+            return {"status": "skipped", "message": f"此节点需要 {needs} 数据，保留上游输入。"}
+        if not needs and not payload_data.get("meta", {}).get("synthetic"):
+            return {"status": "skipped", "message": "请选择合成多源样本，当前输入原样传递。"}
+        result = {"status": "ok", "rows": rows, "cols": cols, "kind": kind}
+        if not needs:
+            series = payload_data.get("series", {})
+            result.update(synthetic=True, fields={name: sum(not P.is_missing(v) for v in values)
+                                                  for name, values in series.items()},
+                          note="按该示例自身的时次统计地面序列，不与其他日期的实测廓线拼接。")
+        return result
     if component == "radar-data-qc":
         wind = metrics.get("wind") or []
         total = sum(len(row) for row in wind)
@@ -412,7 +461,8 @@ def component_result(component: str, payload_data: dict | None, params=None) -> 
     if component == "radar-signal-quality":
         rates = payload_data.get("obtainRates") or []
         values = [float(value) for value in rates if not P.is_missing(value)]
-        return {"status": "ok", "mean_obtain_rate": round(sum(values) / len(values), 2) if values else None}
+        return {"status": "ok" if values else "empty",
+                "mean_obtain_rate": round(statistics.fmean(values), 2) if values else None}
     if component in THRESHOLD_COMPONENTS:
         key = THRESHOLD_COMPONENTS[component]
         thresholds = dict(PRESETS[0]["thresholds"])
@@ -430,33 +480,110 @@ def component_result(component: str, payload_data: dict | None, params=None) -> 
         return {"status": "ok" if peak is not None else "empty", "threshold": thresholds[key],
                 "operator": operators[key], "valid": check["valid"], "hits": check["hits"],
                 "max_" + key: round(peak, 4 if key == "shear" else 1) if peak is not None else None}
-    if component == "wind-power-port-dispatch":
-        return {"status": "ok", "note": "按 135m 风速计算功率密度"}
-    if component == "turbulence-gust-analyzer":
-        return {"status": "ok", "note": "统计标准差与阵风"}
-    if component == "wind-field-3d-inversion":
-        return {"status": "ok", "note": "三维风场分量反演"}
+    if component in ("wind-power-port-dispatch", "turbulence-gust-analyzer", "wind-field-3d-inversion"):
+        if kind != "dbs" or not heights:
+            return {"status": "empty", "message": "此节点需要垂直风廓线"}
+        # A QC window can place a chosen actual layer first. Never substitute a nominal hub height.
+        wind = metrics.get("wind") or []
+        samples = [(i, float(r[0])) for i, r in enumerate(wind) if r and not P.is_missing(r[0]) and float(r[0]) >= 0]
+        speeds = [v for _, v in samples]
+        info = {"status": "ok" if speeds else "empty", "height_m": heights[0], "valid": len(speeds)}
+        if not speeds:
+            return info
+        if component == "wind-power-port-dispatch":
+            return dict(info, air_density_kg_m3=1.225,
+                        mean_power_density_w_m2=round(statistics.fmean(.5 * 1.225 * v**3 for v in speeds), 3),
+                        note="最低保留层有效时次的平均风功率密度，采用固定空气密度，未推算机组发电量。")
+        if component == "turbulence-gust-analyzer":
+            mean = statistics.fmean(speeds)
+            sigma = statistics.pstdev(speeds)
+            return dict(info, mean_ms=round(mean, 4), population_std_ms=round(sigma, 4),
+                        coefficient_of_variation=round(sigma / mean, 4) if mean and len(speeds) > 1 else None,
+                        note="最低保留层采样风速的离散程度，采样间隔内的瞬时阵风未知。")
+        directions = metrics.get("dir") or []
+        vertical = metrics.get("zwind") or []
+        for i, speed in reversed(samples):
+            bearing = directions[i][0] if i < len(directions) and directions[i] else None
+            if speed and (P.is_missing(bearing) or not 0 <= float(bearing) <= 360):
+                continue
+            theta = math.radians(float(bearing)) if speed else 0
+            w = vertical[i][0] if i < len(vertical) and vertical[i] else None
+            return dict(info, time=times[i], u_ms=round(-speed * math.sin(theta), 4),
+                        v_ms=round(-speed * math.cos(theta), 4), w_ms=None if P.is_missing(w) else float(w),
+                        note="最低保留层末次有效风矢量，垂直分量来自观测，无空间插值。")
+        return {"status": "empty", "message": "没有可配对的风向"}
     if component == "spatial-fusion-gis-chart":
-        return {"status": "ok", "points": rows * cols}
-    return {"status": "ok", "points": rows * cols}
+        if kind != "scan":
+            return studio_metric.shear_map(payload_data)
+        points = sum(not P.is_missing(v) for row in metrics.get("wind", []) for v in row)
+        return {"status": "ok" if points else "empty", "points": points,
+                "note": "按扫描方位角和实测距离门显示径向风，无绝对地理坐标。"}
+    if component == "temp-humidity-dual-line":
+        series = payload_data.get("series") or {}
+        points = sum(not P.is_missing(x) and not P.is_missing(y) for x, y in
+                     zip(series.get("temperature", []), series.get("humidity", [])))
+    else:
+        field = "zwind" if component == "vertical-wind-thi" else "wind"
+        matrix = metrics.get(field) or []
+        if (component == "ppi-scan-chart") != (kind == "scan"):
+            return {"status": "skipped", "message": "当前数据与图表坐标类型不一致。"}
+        points = sum(not P.is_missing(v) for r in matrix for v in r)
+    return {"status": "ok" if points else "empty", "points": points, "note": "可用绘图采样点"}
+
+
+def _height_slice(data, params):
+    low, high = params.get("min_height_m"), params.get("max_height_m")
+    if low is None and high is None:
+        return data
+    if not data or data.get("kind") != "dbs":
+        raise ValueError("高度筛选需要 DBS 垂直风廓线")
+    for value in (low, high):
+        if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
+            raise ValueError("筛选高度需为非负有限数，单位为米")
+    heights = data["heights"]
+    indices = [i for i, z in enumerate(heights) if (low is None or z >= low) and (high is None or z <= high)]
+    if not indices:
+        raise ValueError("所选高度区间没有观测层，请核对上下限")
+    if len(indices) == len(heights):
+        return data
+    def sliced(row):
+        return [row[i] if i < len(row) else None for i in indices]
+    metrics = {name: [sliced(row) for row in matrix] for name, matrix in data["metrics"].items()}
+    result = dict(data, heights=sliced(heights), metrics=metrics, obtainRates=sliced(data.get("obtainRates") or []))
+    result["stats"] = P.compute_stats(result)
+    return result
 
 
 def run_workflow(dsl: dict, dataset_id: str | None = None) -> dict:
     order = validate_workflow(dsl)
     row = datasets.get(dataset_id) if dataset_id else datasets.current()
-    payload_data = None
-    if row:
-        try:
-            payload_data = datasets.load_payload(row["id"])
-        except (OSError, ValueError):
-            payload_data = None
+    if dataset_id and not row:
+        raise ValueError("工作流指定的数据集已不可用")
+    try:
+        payload_data = datasets.load_payload(row["id"]) if row else None
+    except (OSError, ValueError) as exc:
+        raise ValueError("工作流数据文件不可读，请更换数据集") from exc
     nodes = {node["id"]: node for node in dsl.get("nodes") or []}
-    outputs = {}
+    upstream = {key: [] for key in order}
+    for edge in dsl.get("edges") or []:
+        upstream[edge["to"]].append(edge["from"])
+    outputs, streams = {}, {}
     for node_id in order:
         node = nodes[node_id]
+        parents = upstream[node_id]
+        data = streams[parents[0]] if parents else payload_data
+        # Observers pass their input through. The only transform is height selection,
+        # so equal retained gates imply identical matrices from the same source.
+        if any(streams[key] is not data and streams[key]["heights"] != data["heights"] for key in parents[1:]):
+            raise ValueError(f"节点 {node_id} 收到不同的高度范围，无法合并")
+        if node["component"] == "radar-data-qc":
+            data = _height_slice(data, node.get("params", {}))
+        streams[node_id] = data
+        heights = data.get("heights", []) if data else []
         outputs[node_id] = {
-            "component": node["component"],
-            "result": component_result(node["component"], payload_data, node.get("params")),
+            "component": node["component"], "upstream": parents, "layers": len(heights),
+            "height_range_m": [min(heights), max(heights)] if heights else [],
+            "result": component_result(node["component"], data, node.get("params")),
         }
     return {
         "order": order,

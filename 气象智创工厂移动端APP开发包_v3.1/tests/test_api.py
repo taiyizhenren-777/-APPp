@@ -376,6 +376,11 @@ class ApiTest(unittest.TestCase):
 
 
     def test_llm_provider_and_resolved_endpoint(self):
+        for route, field in [("/api/settings/llm", "endpoint"), ("/api/settings", "llm_endpoint")]:
+            status, payload = self.server.request("PUT", route, {field: "http://[invalid"})
+            self.assertEqual(status, 400)
+            self.assertEqual(payload["error"]["code"], "bad_endpoint")
+            self.assertEqual(self.server.get("/api/bootstrap")[0], 200)
         status, payload = self.server.request("PUT", "/api/settings/llm", {
             "provider": "deepseek",
             "endpoint": "https://api.deepseek.com",
@@ -390,6 +395,20 @@ class ApiTest(unittest.TestCase):
         self.assertTrue(data["has_key"])
         self.assertTrue(data["ready"])
         self.assertGreaterEqual(len(data["providers"]), 6)
+
+        status, payload = self.server.request("PUT", "/api/settings/llm", {
+            "provider": "ollama", "endpoint": "http://127.0.0.1:11434/v1",
+        })
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["data"]["has_key"])
+        self.assertEqual(payload["data"]["masked_key"], "")
+        status, payload = self.server.request("PUT", "/api/settings/llm", {
+            "provider": "deepseek", "endpoint": "https://api.deepseek.com",
+        })
+        self.assertTrue(payload["data"]["has_key"])
+        status, payload = self.server.request("PUT", "/api/settings", {"llm_endpoint": "https://example.invalid/v1"})
+        self.assertEqual(status, 200)
+        self.assertFalse(self.server.get("/api/settings")[1]["data"]["llm"]["has_key"])
 
         status, payload = self.server.request("PUT", "/api/settings/llm", {
             "provider": "deepseek", "endpoint": "", "model": "", "key": "",

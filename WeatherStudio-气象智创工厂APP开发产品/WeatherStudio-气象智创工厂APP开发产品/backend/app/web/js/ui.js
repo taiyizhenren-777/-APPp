@@ -150,3 +150,18 @@ export function pageShell(title, description, badge) {
 export function skeleton(lines = 3) {
   return el("div", { class: "skeleton" }, Array.from({ length: lines }, () => el("span")));
 }
+
+export async function saveFile(content, filename, mime) {
+  if (window.WeatherShell?.saveFile) {
+    const saved = await window.WeatherShell.saveFile({ filename, mime, content });
+    if (saved != null) toast("已保存 " + filename, "ok");
+  } else {
+    const url = URL.createObjectURL(new Blob([content], { type: mime + ";charset=utf-8" }));
+    const link = el("a", { href: url, download: filename, hidden: true });
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast("已生成 " + filename, "ok");
+  }
+}

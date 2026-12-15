@@ -7,6 +7,7 @@ import os
 import threading
 
 import db
+import llm
 
 _lock = threading.Lock()
 
@@ -51,7 +52,14 @@ def _write(data: dict) -> None:
         pass
 
 
-def save(values: dict) -> None:
+def _scope(settings: dict) -> list:
+    provider = settings.get("llm_provider", "deepseek")
+    return [provider, llm.normalize_endpoint(settings.get("llm_endpoint", ""), provider)]
+
+
+def save(values: dict, *, settings=None) -> None:
+    if "api_key" in values:
+        values = dict(values, api_scope=_scope(settings or db.get_settings()))
     with _lock:
         data = _read()
         users = _users(data)
@@ -65,23 +73,44 @@ def clear() -> None:
     with _lock:
         data = _read()
         users = _users(data)
-        users.pop(_uid(), None)
+        entry = users.get(_uid(), {})
+        entry.pop("api_key", None)
+        entry.pop("api_scope", None)
+        if not entry:
+            users.pop(_uid(), None)
         data["users"] = users
         data.pop("api_key", None)
         _write(data)
 
 
-def api_key() -> str:
-    return str(_users(_read()).get(_uid(), {}).get("api_key") or "")
+def bind_legacy_key(settings: dict) -> None:
+    """Remember the prior destination before switching the endpoint of an older installation."""
+    with _lock:
+        data = _read()
+        users = _users(data)
+        entry = users.get(_uid(), {})
+        if entry.get("api_key") and "api_scope" not in entry:
+            entry["api_scope"] = _scope(settings)
+            data["users"] = users
+            data.pop("api_key", None)
+            _write(data)
 
 
-def mask_key() -> str:
-    key = api_key()
+def api_key(settings=None) -> str:
+    entry = _users(_read()).get(_uid(), {})
+    if "api_scope" in entry and entry["api_scope"] != _scope(settings or db.get_settings()):
+        return ""
+    return str(entry.get("api_key") or "")
+
+
+def mask_key(settings=None) -> str:
+    key = api_key(settings)
     if not key:
         return ""
     if len(key) <= 8:
         return "****"
     return key[:4] + "****" + key[-4:]
+
 
 def qweather_key() -> str:
     return str(_users(_read()).get(_uid(), {}).get("qweather_key") or "")

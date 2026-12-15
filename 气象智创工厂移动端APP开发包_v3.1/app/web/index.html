@@ -3,16 +3,17 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#04070a" />
+  <meta name="theme-color" content="#060e1c" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="icon" href="/icons/icon-192.png" />
+  <link rel="icon" href="/icons/mark.svg" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-  <title>气象工作台</title>
+  <title>气象工作台 · 气象智创工厂</title>
   <link rel="stylesheet" href="/css/app.css" />
   <link rel="stylesheet" href="/css/theme.css" />
   <link rel="stylesheet" href="/css/studio.css" />
+  <link rel="stylesheet" href="/css/workspace.css" />
 </head>
 <body>
   <div id="routeProgress" class="route-progress"></div>
@@ -20,25 +21,25 @@
     <div class="launch-glow"></div>
     <div class="launch-sweep"></div>
     <div class="launch-rings"><i></i><i></i><i></i></div>
-    <div class="launch-logo">气</div>
-    <div class="launch-title">气象工作台</div>
-    <div class="launch-sub">WEATHER WORKSPACE</div>
+    <img class="launch-logo" src="/icons/mark.svg" alt="" />
+    <div class="launch-title">气象智创工厂</div>
+    <div class="launch-sub">WEATHER STUDIO</div>
     <div class="launch-progress"><span></span></div>
     <div class="launch-hint">点击跳过</div>
   </div>
 
   <header class="topbar">
     <div class="brand">
-      <div class="logo">气</div>
+      <img class="logo" src="/icons/mark.svg" alt="" />
       <div class="brand-text">
-        <div class="brand-name">气象工作台</div>
-        <div class="brand-sub">气象应用开发与复盘</div>
+        <div class="brand-name">气象智创工厂</div>
+        <div class="brand-sub">WEATHER STUDIO</div>
       </div>
     </div>
     <nav class="nav" id="nav" aria-label="主导航"></nav>
     <div class="top-actions">
       <button class="chip" id="btnCurrentDataset" title="当前数据集">未选择数据</button>
-      <button class="chip" id="btnNet" title="联网中心">联网检查</button>
+      <button class="chip" id="btnNet" title="联网中心">网络设置</button>
       <button class="chip" id="btnAssistant" title="打开或收起 AI 助手">AI 助手</button>
       <button class="chip" id="btnBackup" title="备份数据">备份</button>
       <button class="chip" id="btnUser" title="账号" hidden>账号</button>
@@ -66,10 +67,10 @@
   </div>
 
   <footer class="statusbar">
-    <span id="statusStorage">存储正常</span>
-    <span id="statusSaved">最近保存 --</span>
+    <span id="statusStorage">检查存储…</span>
+    <span id="statusSaved">尚未保存</span>
     <span id="statusNet">离线</span>
-    <span id="statusVersion" class="mono">v3.1.0</span>
+    <span id="statusVersion" class="mono"></span>
   </footer>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

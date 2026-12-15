@@ -40,6 +40,7 @@ MIME = {
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".json": "application/json; charset=utf-8",
+    ".webp": "image/webp",
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -74,6 +75,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- core --------------------------------------------------------------
     def _dispatch(self, method: str) -> None:
+        self.extra_headers = []  # 同一个 HTTP/1.1 连接可复用此 Handler。
         started = time.time()
         status = 500
         try:

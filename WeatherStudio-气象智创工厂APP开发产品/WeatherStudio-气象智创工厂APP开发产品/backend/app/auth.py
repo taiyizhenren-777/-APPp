@@ -90,15 +90,18 @@ def create_user(username: str, password: str) -> dict:
         raise AuthError("密码至少 6 位")
     if len(password or "") > MAX_PASSWORD:
         raise AuthError("密码不能超过 %d 位" % MAX_PASSWORD)
-    if find_by_username(username):
-        raise AuthError("用户名已被占用", "username_taken")
+    digest = hash_password(password)
     with _owner_lock:
         first = user_count() == 0
         user_id = db.new_id("usr")
         db.execute(
-            "INSERT INTO users(id, username, password_hash, role, created_at) VALUES(?,?,?,?,?)",
-            (user_id, username, hash_password(password), "owner" if first else "user", db.now()),
+            "INSERT INTO users(id, username, password_hash, role, created_at) VALUES(?,?,?,?,?) "
+            "ON CONFLICT(username) DO NOTHING",
+            (user_id, username, digest, "owner" if first else "user", db.now()),
         )
+        row = find_by_username(username)
+        if row["id"] != user_id:
+            raise AuthError("用户名已被占用", "username_taken")
         if first:
             claim_local_data(user_id)
             try:
@@ -112,7 +115,7 @@ def create_user(username: str, password: str) -> dict:
     except Exception as exc:  # 内置数据失败不应阻断注册
         db.log("WARN", "auth", "初始化内置数据失败", "fail", 0, str(exc))
     db.log("INFO", "auth", "注册", "ok", 0, username)
-    return public_user(find_by_username(username))
+    return public_user(row)
 
 
 def authenticate(username: str, password: str) -> dict:

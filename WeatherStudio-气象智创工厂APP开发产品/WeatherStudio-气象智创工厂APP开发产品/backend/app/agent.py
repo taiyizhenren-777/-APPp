@@ -226,7 +226,7 @@ def llm_config() -> dict:
         "endpoint": endpoint,
         "resolved_endpoint": llm.normalize_endpoint(endpoint, provider),
         "model": settings.get("llm_model", "deepseek-chat"),
-        "key": llm.normalize_key(keystore.api_key()),
+        "key": llm.normalize_key(keystore.api_key(settings)),
     }
 
 

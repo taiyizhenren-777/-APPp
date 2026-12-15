@@ -130,11 +130,11 @@ export function drawTimeHeight(canvas, options) {
   drawFrame(ctx, m, pw, ph);
 
   // 高度刻度
-  const ticks = 4;
+  const ticks = Math.min(4, heights.length - 1);
   for (let i = 0; i <= ticks; i += 1) {
-    const value = heights[0] + (heights[heights.length - 1] - heights[0]) * (i / ticks);
-    const y = m.t + ph - (i / ticks) * ph;
-    label(ctx, `${Math.round(value)}`, m.l - 6, y, "right");
+    const layer = ticks ? Math.round(i / ticks * (heights.length - 1)) : 0;
+    const position = ticks ? layer / (heights.length - 1) : .5;
+    label(ctx, String(heights[layer]), m.l - 6, m.t + ph - position * ph, "right");
   }
   label(ctx, "m", 8, m.t + 6, "left", "#5c7294");
 
@@ -157,9 +157,9 @@ export function drawTimeHeight(canvas, options) {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  if (Number.isFinite(highlightHeight) && heights.length > 1) {
-    const span = heights[heights.length - 1] - heights[0] || 1;
-    const y = m.t + ph - ((highlightHeight - heights[0]) / span) * ph;
+  if (Number.isFinite(highlightHeight) && heights.length > 1 && heights.includes(highlightHeight)) {
+    const layer = heights.indexOf(highlightHeight);
+    const y = m.t + ph - layer * ph / (heights.length - 1);
     ctx.strokeStyle = "rgba(255,255,255,.45)";
     ctx.setLineDash([2, 3]);
     ctx.beginPath();
@@ -199,9 +199,17 @@ export function drawTimeHeight(canvas, options) {
     const tIndex = Math.round(((x - m.l) / pw) * (rows - 1));
     const hIndex = Math.round(((m.t + ph - y) / ph) * (cols - 1));
     const time = (times[tIndex] || "").slice(5, 16);
-    const height = heights[hIndex] == null ? "" : Math.round(heights[hIndex]) + "m";
-    label(ctx, `${time}  ${height}`, m.l + 8, m.t + ph - 8, "left", "#d9ffe9", 10);
+    const value = values[tIndex][hIndex];
+    const reading = isValid(value) ? value.toFixed(unit === "s⁻¹" ? 5 : 2) + " " + unit : "缺测";
+    const angle = barbs?.dir?.[tIndex]?.[hIndex];
+    const bearing = isValid(angle) && angle >= 0 && angle <= 360 ? `  ${angle.toFixed(1)}°` : "";
+    const text = `${pw < 280 ? time.slice(-5) : time}  ${heights[hIndex]} m  ${reading}${bearing}`;
+    const line = y > m.t + ph / 2 ? m.t + 12 : m.t + ph - 12;
+    ctx.fillStyle = "#06162beb";
+    ctx.fillRect(m.l, line - 10, pw, 20);
+    label(ctx, text, m.l + 5, line, "left", "#d9ffe9", 10);
   };
+  canvas.onpointerdown = canvas.onmousemove;
   canvas.onmouseleave = () => ctx.putImageData(base, 0, 0);
 }
 
@@ -209,118 +217,68 @@ function drawBarbs(ctx, { x0, y0, pw, ph, times, heights, speed, dir, index }) {
   const rows = speed.length;
   const cols = rows ? speed[0].length : 0;
   if (!rows || !cols) return;
-  const stepX = Math.max(6, Math.floor(pw / 30));
-  const stepY = Math.max(10, Math.floor(ph / 16));
-  ctx.strokeStyle = "rgba(15,23,42,.65)";
+  const stepX = Math.max(15, Math.floor(pw / 30));
+  const stepY = Math.max(15, Math.floor(ph / 16));
+  ctx.fillStyle = ctx.strokeStyle = "rgba(4,17,37,.88)";
   ctx.lineWidth = 1;
   for (let x = stepX; x < pw - 4; x += stepX) {
     const ti = Math.min(rows - 1, Math.max(0, Math.round((x / (pw - 1)) * (rows - 1))));
     for (let y = stepY; y < ph - 4; y += stepY) {
       const hi = Math.min(cols - 1, Math.max(0, Math.round((1 - y / (ph - 1)) * (cols - 1))));
       const value = speed[ti][hi];
-      const angle = dir && dir[ti] ? dir[ti][hi] : 0;
-      if (!isValid(value) || !isValid(angle)) continue;
+      const angle = dir?.[ti]?.[hi];
+      if (!isValid(value) || value < 0 || !isValid(angle) || angle < 0 || angle > 360) continue;
       drawBarbGlyph(ctx, x0 + x, y0 + y, value, angle);
     }
   }
 }
 
-function drawBarbGlyph(ctx, x, y, speed, direction) {
-  const toward = ((direction + 180) * Math.PI) / 180;
-  const ux = Math.sin(toward);
-  const uy = -Math.cos(toward);
-  const length = 11;
-  const x2 = x + ux * length * 0.7;
-  const y2 = y + uy * length * 0.7;
-  const x1 = x - ux * length * 0.3;
-  const y1 = y - uy * length * 0.3;
+// 来向从正北顺时针量。按最接近的 5 节画半羽，长羽 10 节，三角旗 50 节。
+// 图例和换算示例见 https://www.weather.gov/hfo/windbarbinfo
+export function drawBarbGlyph(ctx, x, y, speed, direction) {
+  const ticks = Math.round(speed * 3600 / 1852 / 5);
+  if (!ticks) {
+    ctx.beginPath();
+    ctx.arc(x, y, 2, 0, Math.PI * 2);
+    ctx.stroke();
+    return;
+  }
+  const angle = direction * Math.PI / 180;
+  const ux = Math.sin(angle), uy = -Math.cos(angle);
+  const endX = x + ux * 7, endY = y + uy * 7;
   ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2, y2);
+  ctx.moveTo(x - ux * 4, y - uy * 4);
+  ctx.lineTo(endX, endY);
   ctx.stroke();
 
-  const feathers = Math.min(5, Math.max(1, Math.round(speed / 5)));
-  const px = -uy;
-  const py = ux;
-  for (let i = 0; i < feathers; i += 1) {
-    const bx = x2 - ux * i * 2.2;
-    const by = y2 - uy * i * 2.2;
+  const flags = Math.min(4, Math.floor(ticks / 10));
+  const feathers = Math.floor(ticks % 10 / 2);
+  const spacing = Math.min(2.2, 10 / (flags * 1.5 + feathers + 1));
+  let offset = ticks === 1 ? spacing : 0;
+  // 从杆端起依次画旗、长羽和半羽。低于半羽的风速以圆圈表示。
+  for (let i = 0; i < flags + feathers + ticks % 2; i++) {
+    const bx = endX - ux * offset, by = endY - uy * offset;
+    const size = i < flags + feathers ? 4.4 : 2.3;
     ctx.beginPath();
     ctx.moveTo(bx, by);
-    ctx.lineTo(bx + px * 3 - ux * 1.2, by + py * 3 - uy * 1.2);
-    ctx.stroke();
+    ctx.lineTo(bx - uy * size + ux * size * .35, by + ux * size + uy * size * .35);
+    if (i < flags) {
+      ctx.lineTo(bx - ux * spacing * 1.3, by - uy * spacing * 1.3);
+      ctx.closePath();
+      ctx.fill();
+      offset += spacing * 1.5;
+    } else {
+      ctx.stroke();
+      offset += spacing;
+    }
   }
 }
 
 export function drawShearMatrix(canvas, { times, heights, shear, index = 0, height = 248, highlightHeight = null }) {
-  const { ctx, w, h } = fitCanvas(canvas, height);
-  ctx.clearRect(0, 0, w, h);
-  const m = { l: 56, r: 12, t: 12, b: 24 };
-  const pw = Math.max(10, w - m.l - m.r);
-  const ph = Math.max(10, h - m.t - m.b);
-  const rows = shear.length;
-  const cols = rows ? shear[0].length : 0;
-  if (!rows || !cols) {
-    drawEmpty(canvas, "无数据", height);
-    return;
-  }
-  const max = 0.05;
-  const off = document.createElement("canvas");
-  off.width = pw;
-  off.height = ph;
-  const octx = off.getContext("2d");
-  const image = octx.createImageData(pw, ph);
-  const data = image.data;
-  for (let y = 0; y < ph; y += 1) {
-    const hi = Math.min(cols - 1, Math.max(0, Math.round((1 - y / (ph - 1)) * (cols - 1))));
-    for (let x = 0; x < pw; x += 1) {
-      const ti = Math.min(rows - 1, Math.max(0, Math.round((x / (pw - 1)) * (rows - 1))));
-      const value = shear[ti][hi];
-      const offset = (y * pw + x) * 4;
-      if (!isValid(value)) {
-        data[offset + 3] = 0;
-        continue;
-      }
-      const color = sample(WIND_STOPS, Math.min(1, value / max));
-      data[offset] = color[0];
-      data[offset + 1] = color[1];
-      data[offset + 2] = color[2];
-      data[offset + 3] = 235;
-    }
-  }
-  octx.putImageData(image, 0, 0);
-  ctx.fillStyle = "#0d1524";
-  ctx.fillRect(m.l, m.t, pw, ph);
-  ctx.drawImage(off, m.l, m.t, pw, ph);
-  drawFrame(ctx, m, pw, ph);
-
-  for (let i = 0; i <= 3; i += 1) {
-    const value = heights[0] + (heights[heights.length - 1] - heights[0]) * (i / 3);
-    const y = m.t + ph - (i / 3) * ph;
-    label(ctx, `${Math.round(value)}`, m.l - 6, y, "right");
-  }
-  label(ctx, "切变 (1/s)", m.l + 6, m.t + 10, "left", "rgba(226,236,249,.8)", 10);
-
-  const markerX = m.l + (rows === 1 ? 0.5 : index / (rows - 1)) * pw;
-  ctx.strokeStyle = "rgba(255,255,255,.85)";
-  ctx.setLineDash([4, 3]);
-  ctx.beginPath();
-  ctx.moveTo(markerX, m.t);
-  ctx.lineTo(markerX, m.t + ph);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  if (Number.isFinite(highlightHeight) && heights.length > 1) {
-    const span = heights[heights.length - 1] - heights[0] || 1;
-    const y = m.t + ph - ((highlightHeight - heights[0]) / span) * ph;
-    ctx.strokeStyle = "rgba(255,255,255,.45)";
-    ctx.setLineDash([2, 3]);
-    ctx.beginPath();
-    ctx.moveTo(m.l, y);
-    ctx.lineTo(m.l + pw, y);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
+  drawTimeHeight(canvas, {
+    times, heights, values: shear, index, height, highlightHeight,
+    forceRange: [0, .05], unit: "s⁻¹", title: "相邻层风速梯度 · s⁻¹",
+  });
 }
 
 export function drawDualLine(canvas, { times, seriesA, seriesB, index = 0, height = 180, labelA = "温度", labelB = "湿度" }) {
@@ -342,7 +300,7 @@ export function drawDualLine(canvas, { times, seriesA, seriesB, index = 0, heigh
   for (let i = 0; i <= 3; i += 1) {
     const value = rangeA2[0] + (rangeA2[1] - rangeA2[0]) * (i / 3);
     label(ctx, value.toFixed(0), m.l - 4, m.t + ph - (i / 3) * ph, "right");
-    label(ctx, `${i * 33}%`, m.l + pw + 4, m.t + ph - (i / 3) * ph, "left", "#67e8f9");
+    label(ctx, `${Math.round(i * 100 / 3)}%`, m.l + pw + 4, m.t + ph - (i / 3) * ph, "left", "#67e8f9");
   }
   label(ctx, "°C", 6, m.t + 4, "left", "#fbbf24");
   label(ctx, "%", w - 8, m.t + 4, "right", "#67e8f9");
@@ -439,80 +397,162 @@ export function drawRisk(canvas, { times, risk, index = 0, height = 180 }) {
     m.l + pw - 6, m.t + 10, "right", "#e2ecf9", 11);
 }
 
-export function drawPolar(canvas, { azimuths, gates, values, height = 260, title = "" }) {
+// Map a bearing/range to a measured ray and gate. Keep the last sweep at repeated
+// bearings, handle the north seam, and leave large unobserved sectors unpainted.
+export function scanCoordinates(azimuths, gates) {
+  function axis(values, circular) {
+    const positions = new Map();
+    values.forEach((value, index) => {
+      if (Number.isFinite(value)) positions.set(circular ? (value % 360 + 360) % 360 : value, index);
+    });
+    const coords = [...positions.keys()].sort((a, b) => a - b);
+    const gaps = coords.slice(1).map((v, i) => v - coords[i]);
+    if (circular && coords.length > 1) gaps.push(360 + coords[0] - coords.at(-1));
+    gaps.sort((a, b) => a - b);
+    const step = gaps[Math.floor((gaps.length - 1) / 2)] || 1;
+    const entries = coords.map(value => ({ value, index: positions.get(value) }));
+    if (circular && entries.length) {
+      const first = entries[0], last = entries.at(-1);
+      entries.unshift({ value: last.value - 360, index: last.index });
+      entries.push({ value: first.value + 360, index: first.index });
+    }
+    function nearest(value) {
+      if (!entries.length || !Number.isFinite(value)) return -1;
+      if (circular) value = (value % 360 + 360) % 360;
+      else if (value < coords[0] || value > coords.at(-1)) return -1;
+      let lo = 0, hi = entries.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (entries[mid].value < value) lo = mid + 1;
+        else hi = mid;
+      }
+      const left = entries[lo - 1], right = entries[lo];
+      const pick = left && value - left.value <= right.value - value ? left : right;
+      return Math.abs(pick.value - value) > step * .8 ? -1 : pick.index;
+    }
+    return { nearest, min: coords[0], max: coords.at(-1), count: coords.length };
+  }
+  const rays = axis(azimuths, true), ranges = axis(gates, false);
+  return { ray: rays.nearest, gate: ranges.nearest, min: ranges.min, max: ranges.max, bearings: rays.count };
+}
+
+const RADIAL = [
+  [0, [72, 104, 254]], [.25, [44, 206, 245]], [.5, [15, 40, 62]],
+  [.75, [255, 176, 76]], [1, [255, 81, 102]],
+];
+
+function scanScale(values, signed) {
+  let [min, max] = finiteRange(values);
+  if (signed) {
+    max = Math.max(Math.abs(min), Math.abs(max));
+    min = -max;
+  }
+  const colors = signed ? RADIAL : WIND_STOPS;
+  const lut = Array.from({ length: 512 }, (_, i) => sample(colors, i / 511));
+  return { min, max, colors, color: value => lut[Math.round((value - min) * 511 / (max - min))] };
+}
+
+function scanLegend(ctx, w, h, scale, unit) {
+  const length = Math.min(210, w - 132);
+  const gradient = ctx.createLinearGradient((w - length) / 2, 0, (w + length) / 2, 0);
+  for (const [t, color] of scale.colors) gradient.addColorStop(t, "rgb(" + color.join(",") + ")");
+  ctx.fillStyle = gradient;
+  ctx.fillRect((w - length) / 2, h - 15, length, 5);
+  label(ctx, scale.min.toFixed(1), (w - length) / 2 - 7, h - 12, "right", "#c5d8ed");
+  label(ctx, scale.max.toFixed(1) + " " + unit, (w + length) / 2 + 7, h - 12, "left", "#c5d8ed");
+}
+
+export function drawPolar(canvas, { azimuths, gates, values, height = 260, title = "", unit = "m/s", signed = true }) {
   const { ctx, w, h } = fitCanvas(canvas, height);
-  ctx.clearRect(0, 0, w, h);
-  const cx = w / 2;
-  const cy = h / 2 + 4;
-  const radius = Math.min(w / 2 - 18, h / 2 - 18);
-  const rows = values.length;
-  const cols = rows ? values[0].length : 0;
-  if (!rows || !cols) {
+  const coords = scanCoordinates(azimuths, gates);
+  canvas.onpointermove = canvas.onpointerdown = canvas.onpointerleave = null;
+  if (!values.length || !coords.bearings || !(coords.max > 0)) {
     drawEmpty(canvas, "无扫描数据", height);
     return;
   }
-  const range = finiteRange(values, [0, 10]);
-
-  const size = Math.max(120, Math.floor(radius * 2));
+  const top = title ? 36 : 19;
+  const cx = w / 2, cy = top + (h - top - 41) / 2;
+  const radius = Math.min(w / 2 - 19, cy - top);
+  const scale = scanScale(values, signed);
+  const size = Math.max(80, Math.round(radius * 2 * Math.min(2, window.devicePixelRatio || 1)));
   const off = document.createElement("canvas");
-  off.width = size;
-  off.height = size;
+  off.width = off.height = size;
   const octx = off.getContext("2d");
   const image = octx.createImageData(size, size);
   const data = image.data;
+  const ray = (x, y) => coords.ray(Math.atan2(x, -y) * 180 / Math.PI);
+
   for (let y = 0; y < size; y += 1) {
+    const dy = (y + .5) * 2 / size - 1;
     for (let x = 0; x < size; x += 1) {
-      const dx = (x - size / 2) / (size / 2);
-      const dy = (y - size / 2) / (size / 2);
-      const r = Math.hypot(dx, dy);
+      const dx = (x + .5) * 2 / size - 1;
+      const r = Math.sqrt(dx * dx + dy * dy);
+      if (r > 1) continue;
+      const gi = gates.length === 1 ? (r > 1 - 3 / radius ? 0 : -1) : coords.gate(r * coords.max);
+      if (gi < 0) continue;
+      const value = values[ray(dx, dy)]?.[gi];
+      if (!isValid(value)) continue;
       const offset = (y * size + x) * 4;
-      if (r > 1) {
-        data[offset + 3] = 0;
-        continue;
-      }
-      let theta = (Math.atan2(dx, -dy) * 180) / Math.PI;
-      if (theta < 0) theta += 360;
-      const gate = Math.min(cols - 1, Math.round(r * (cols - 1)));
-      const azimuth = Math.round((theta / 360) * rows) % rows;
-      const value = values[azimuth][gate];
-      if (!isValid(value)) {
-        data[offset + 3] = 0;
-        continue;
-      }
-      const color = sample(WIND_STOPS, (value - range[0]) / (range[1] - range[0] || 1));
+      const color = scale.color(value);
       data[offset] = color[0];
       data[offset + 1] = color[1];
       data[offset + 2] = color[2];
-      data[offset + 3] = 240;
+      data[offset + 3] = 255;
     }
   }
   octx.putImageData(image, 0, 0);
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-  ctx.clip();
-  ctx.fillStyle = "#0d1524";
-  ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
   ctx.drawImage(off, cx - radius, cy - radius, radius * 2, radius * 2);
-  ctx.restore();
-
-  ctx.strokeStyle = "rgba(148,163,184,.5)";
+  ctx.strokeStyle = "#b8ecff75";
   ctx.lineWidth = 1;
+  ctx.setLineDash([3, 4]);
+  ctx.beginPath();
+  for (let i = 0; i < 4; i++) {
+    const t = i * Math.PI / 4, x = Math.cos(t) * radius, y = Math.sin(t) * radius;
+    ctx.moveTo(cx - x, cy - y);
+    ctx.lineTo(cx + x, cy + y);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
   for (let i = 1; i <= 3; i += 1) {
     ctx.beginPath();
-    ctx.arc(cx, cy, (radius * i) / 3, 0, Math.PI * 2);
+    ctx.arc(cx, cy, radius * i / 3, 0, Math.PI * 2);
     ctx.stroke();
-    const km = Math.round((gates[gates.length - 1] * i) / 3 / 1000);
-    label(ctx, `${km}km`, cx + 4, cy - (radius * i) / 3 + 6, "left", "#8fa3bf", 9);
+    const km = Number((coords.max * i / 3000).toFixed(2));
+    const y = cy - radius * i / 3 + 8;
+    ctx.fillStyle = "#051225d9";
+    ctx.fillRect(cx + 1, y - 6, 46, 13);
+    label(ctx, km + " km", cx + 4, y, "left", "#cff3ff", 9);
   }
-  ctx.beginPath();
-  ctx.moveTo(cx - radius, cy);
-  ctx.lineTo(cx + radius, cy);
-  ctx.moveTo(cx, cy - radius);
-  ctx.lineTo(cx, cy + radius);
-  ctx.stroke();
-  label(ctx, "N", cx, cy - radius - 8, "center", "#e2ecf9", 11);
-  if (title) label(ctx, title, 8, 12, "left", "rgba(226,236,249,.85)", 11);
+  for (const [direction, x, y] of [["N", 0, -1], ["E", 1, 0], ["S", 0, 1], ["W", -1, 0]]) {
+    label(ctx, direction, cx + (radius + 10) * x, cy + (radius + 10) * y, "center", "#e2ecf9", 11);
+  }
+  if (title) label(ctx, title, 8, 11, "left", "#c5d8ed", 11);
+  scanLegend(ctx, w, h, scale, unit);
+
+  const base = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const clear = () => ctx.putImageData(base, 0, 0);
+  function inspect(event) {
+    clear();
+    const rect = canvas.getBoundingClientRect();
+    const x = (event.clientX - rect.left) * w / rect.width, y = (event.clientY - rect.top) * h / rect.height;
+    const bearing = ray(x - cx, y - cy);
+    const dist = Math.hypot(x - cx, y - cy);
+    const gate = gates.length === 1 && Math.abs(dist - radius) <= 5 ? 0 : coords.gate(dist * coords.max / radius);
+    if (bearing < 0 || gate < 0) return;
+    const raw = values[bearing]?.[gate];
+    const text = `${azimuths[bearing]}°   ${gates[gate]} m   ${isValid(raw) ? raw.toFixed(2) + " " + unit : "缺测"}`;
+    ctx.strokeStyle = "#fff";
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    ctx.stroke();
+    const pos = y > cy ? top : h - 54;
+    ctx.fillStyle = "#031222ec";
+    ctx.fillRect(cx - 112, pos - 11, 224, 23);
+    label(ctx, text, cx, pos, "center", "#e5f9ff", 12);
+  }
+  canvas.onpointerdown = inspect;
+  canvas.onpointermove = inspect;
+  canvas.onpointerleave = event => { if (event.pointerType !== "touch") clear(); };
 }
 
 export function drawEmpty(canvas, text, height = 180) {
@@ -698,7 +738,8 @@ export function drawSpatial(canvas, { azimuths, gates, values, height = 240, tit
     drawEmpty(canvas, "无扫描数据", height);
     return;
   }
-  const range = finiteRange(values, [0, 10]);
+  const coords = scanCoordinates(azimuths, gates);
+  const scale = scanScale(values, true);
   const off = document.createElement("canvas");
   off.width = pw;
   off.height = ph;
@@ -706,16 +747,16 @@ export function drawSpatial(canvas, { azimuths, gates, values, height = 240, tit
   const image = octx.createImageData(pw, ph);
   const data = image.data;
   for (let y = 0; y < ph; y += 1) {
-    const ai = Math.min(rows - 1, Math.max(0, Math.round((1 - y / (ph - 1)) * (rows - 1))));
+    const ai = coords.ray((1 - y / (ph - 1)) * 360);
     for (let x = 0; x < pw; x += 1) {
-      const gi = Math.min(cols - 1, Math.max(0, Math.round((x / (pw - 1)) * (cols - 1))));
-      const value = values[ai][gi];
+      const gi = coords.gate(coords.min + (x / (pw - 1)) * (coords.max - coords.min));
+      const value = values[ai]?.[gi];
       const offset = (y * pw + x) * 4;
       if (!isValid(value)) {
         data[offset + 3] = 0;
         continue;
       }
-      const color = sample(WIND_STOPS, (value - range[0]) / (range[1] - range[0] || 1));
+      const color = scale.color(value);
       data[offset] = color[0];
       data[offset + 1] = color[1];
       data[offset + 2] = color[2];
@@ -733,14 +774,16 @@ export function drawSpatial(canvas, { azimuths, gates, values, height = 240, tit
     const y = m.t + ph - (i / 4) * ph;
     label(ctx, `${Math.round(azimuth)}°`, m.l - 5, y, "right");
   }
-  for (let i = 0; i <= 3; i += 1) {
-    const gate = gates[0] + (gates[gates.length - 1] - gates[0]) * (i / 3);
-    label(ctx, `${(gate / 1000).toFixed(0)}km`, m.l + (i / 3) * pw, h - 9, "center");
+  const ticks = coords.min === coords.max ? 0 : pw < 300 ? 2 : 3;
+  for (let i = 0; i <= ticks; i += 1) {
+    const t = ticks ? i / ticks : .5;
+    const gate = coords.min + (coords.max - coords.min) * t;
+    label(ctx, `${Number((gate / 1000).toFixed(2))} km`, m.l + t * pw, h - 9, t === 1 ? "right" : "center");
   }
   if (title) label(ctx, title, m.l + 4, m.t + 8, "left", "rgba(226,236,249,.8)", 10);
 }
 
-export function drawProfile(canvas, { heights, values, height = 300, title = "风廓线" }) {
+export function drawProfile(canvas, { heights, values, height = 300, title = "风廓线", direction = false, fit = false }) {
   const { ctx, w, h } = fitCanvas(canvas, height);
   ctx.clearRect(0, 0, w, h);
   const m = { l: 56, r: 16, t: 16, b: 26 };
@@ -753,44 +796,48 @@ export function drawProfile(canvas, { heights, values, height = 300, title = "�
   let max = 0;
   const points = [];
   values.forEach((value, index) => {
-    if (!isValid(value)) return;
+    if (!isValid(value) || value < 0 || (direction && value > 360)) return;
     max = Math.max(max, value);
     points.push({ value, height: heights[index], layer: index });
   });
   if (!points.length) {
-    drawEmpty(canvas, "本帧无有效风速观测", height);
+    drawEmpty(canvas, direction ? "本帧无有效风向观测" : "本帧无有效风速观测", height);
     return;
   }
-  max = Math.max(1, Math.ceil(max / 5) * 5);
-  const hMin = heights[0];
-  const hMax = heights[heights.length - 1];
+  max = direction ? 360 : Math.max(1, Math.ceil(max / 5) * 5);
+  const hMin = fit ? points[0].height : heights[0];
+  const hMax = fit ? points.at(-1).height : heights.at(-1);
   const xFor = (v) => m.l + (v / max) * pw;
-  const yFor = (hg) => m.t + ph - ((hg - hMin) / (hMax - hMin || 1)) * ph;
+  const yFor = (hg) => m.t + ph - (hMax === hMin ? .5 : (hg - hMin) / (hMax - hMin)) * ph;
 
   ctx.strokeStyle = "rgba(34,49,77,.9)";
   ctx.strokeRect(m.l, m.t, pw, ph);
-  for (let i = 0; i <= 3; i += 1) {
-    const v = (max * i) / 3;
-    label(ctx, v.toFixed(0), m.l + (i / 3) * pw, h - 10, "center");
-    const hg = hMin + ((hMax - hMin) * i) / 3;
-    label(ctx, `${Math.round(hg)}`, m.l - 6, m.t + ph - (i / 3) * ph, "right");
+  const ticks = direction ? 4 : 3;
+  for (let i = 0; i <= ticks; i += 1) {
+    const v = (max * i) / ticks;
+    label(ctx, String(Number(v.toFixed(1))) + (direction ? "°" : ""), xFor(v), h - 10, "center");
+    if (hMax === hMin && i) continue;
+    const hg = hMin + ((hMax - hMin) * i) / ticks;
+    label(ctx, String(Number(hg.toFixed(1))), m.l - 6, yFor(hg), "right");
   }
-  ctx.strokeStyle = "#38bdf8";
+  ctx.strokeStyle = direction ? "#ffcb77" : "#38bdf8";
   ctx.lineWidth = 1.6;
   ctx.beginPath();
   points.forEach((point, index) => {
     const x = xFor(point.value);
     const y = yFor(point.height);
-    if (index && point.layer === points[index - 1].layer + 1) ctx.lineTo(x, y);
+    const prev = points[index - 1];
+    const connected = prev && point.layer === prev.layer + 1 && (!direction || Math.abs(point.value - prev.value) <= 180);
+    if (connected) ctx.lineTo(x, y);
     else ctx.moveTo(x, y);
   });
   ctx.stroke();
-  ctx.fillStyle = "rgba(56,189,248,.5)";
+  ctx.fillStyle = direction ? "#ffcb77" : "#38bdf8";
   for (const point of points) {
     ctx.beginPath();
-    ctx.arc(xFor(point.value), yFor(point.height), 1.2, 0, Math.PI * 2);
+    ctx.arc(xFor(point.value), yFor(point.height), points.length > 60 ? 1.2 : 2.2, 0, Math.PI * 2);
     ctx.fill();
   }
-  label(ctx, "m/s", m.l + pw - 4, m.t + 8, "right", "rgba(226,236,249,.7)", 9);
+  if (!direction) label(ctx, "m/s", m.l + pw - 4, m.t + 8, "right", "rgba(226,236,249,.7)", 9);
   if (title) label(ctx, title, m.l + 4, m.t + 8, "left", "rgba(226,236,249,.8)", 10);
 }

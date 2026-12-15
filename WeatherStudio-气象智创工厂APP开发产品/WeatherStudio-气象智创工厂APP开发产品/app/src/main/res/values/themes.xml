@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.WeatherStudio" parent="Theme.MaterialComponents.Light.NoActionBar">
-        <item name="colorPrimary">#39FF88</item>
-        <item name="colorPrimaryVariant">#22D3EE</item>
-        <item name="colorOnPrimary">#050B12</item>
-        <item name="android:statusBarColor">#050B12</item>
-        <item name="android:navigationBarColor">#050B12</item>
+    <style name="Theme.WeatherStudio" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="colorPrimary">#5DE9DA</item>
+        <item name="colorPrimaryVariant">#68C8FF</item>
+        <item name="colorOnPrimary">#060E1C</item>
+        <item name="android:statusBarColor">#060E1C</item>
+        <item name="android:navigationBarColor">#060E1C</item>
     </style>
 </resources>

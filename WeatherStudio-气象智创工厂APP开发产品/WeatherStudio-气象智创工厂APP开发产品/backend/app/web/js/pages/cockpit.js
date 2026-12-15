@@ -38,7 +38,7 @@ function nearestIndex(values, target) {
 export default {
   title: "驾驶舱",
   async mount(root, ctx) {
-    const page = el("div", { class: "page" });
+    const page = el("div", { class: "page cockpit" });
     root.appendChild(page);
 
     const ui = {
@@ -327,7 +327,7 @@ export default {
     }
 
     function buildCharts() {
-      const barb = chartCard("风羽时高图（颜色=风速）", 258, "barb");
+      const barb = chartCard("风羽时高图（来向，半羽 5 节，长羽 10 节，旗 50 节）", 258, "barb");
       const zwind = chartCard("垂直风速（颜色=W，蓝负红正）", 258, "zwind");
       const temp = chartCard("地面温湿双轴", 196, "temp");
       const shear = chartCard("风速垂直梯度（1/s）", 258, "shear");
@@ -513,14 +513,14 @@ export default {
       updateKpis();
       drawTimeHeight(ui.el.barb, {
         times: payload.times, heights: payload.heights,
-        values: payload.metrics.wind, index: ui.idx,
+        values: payload.metrics.wind, index: ui.idx, unit: "m/s",
         barbs: { speed: payload.metrics.wind, dir: payload.metrics.dir },
         highlightHeight: payload.heights[ui.heightIdx],
       });
       drawTimeHeight(ui.el.zwind, {
         times: payload.times, heights: payload.heights,
         values: payload.metrics.zwind || [],
-        index: ui.idx, palette: "diverging", forceRange: [-4, 4],
+        index: ui.idx, unit: "m/s", palette: "diverging", forceRange: [-4, 4],
         highlightHeight: payload.heights[ui.heightIdx],
       });
       drawDualLine(ui.el.temp, {
@@ -548,6 +548,7 @@ export default {
         azimuths: ui.scanPayload.azimuths,
         gates: ui.scanPayload.gates,
         values: (ui.scanPayload.metrics || {})[ui.scanMetric] || [],
+        unit: ui.scanMetric === "wind" ? "m/s" : "原值", signed: ui.scanMetric === "wind",
         title: `${ui.scan.name} · 仰角 ${ui.scanPayload.pitch}°`,
       });
     }

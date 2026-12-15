@@ -37,7 +37,7 @@ def is_missing(value, extra_tokens=None) -> bool:
         number = float(value)
     except (TypeError, ValueError):
         return True
-    return math.isnan(number) or number in MISSING_VALUES or number <= -999
+    return not math.isfinite(number) or number in MISSING_VALUES or number <= -999
 
 
 def to_number(value):
@@ -109,7 +109,9 @@ def infer_step(times) -> int:
     if not diffs:
         return 0
     diffs.sort()
-    return diffs[len(diffs) // 2]
+    # Match the studio engines' lower median. One missed sample must not make
+    # 00:00 → 00:10 → 00:30 look like a regular 20-minute sequence.
+    return diffs[(len(diffs) - 1) // 2]
 
 
 def primary_metric(payload: dict) -> str | None:

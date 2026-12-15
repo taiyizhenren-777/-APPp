@@ -94,6 +94,19 @@ function compileFormula(expression) {
   return { variables: [...variables], evaluate };
 }
 
+// Pair adjacent retained heights only. The same measure() also drives exported apps.
+export function vectorShearGrid(wind, directions, heights) {
+  return wind.map((speed, i) => {
+    const readings = heights.map((z, j) => observation(speed, directions[i], j, z));
+    return readings.slice(1).map((upper, j) => {
+      const lower = readings[j];
+      if (upper.height <= lower.height) return null;
+      const value = measure([lower, upper]);
+      return Number.isFinite(value) ? value : null;
+    });
+  });
+}
+
 export function analyze(bundle, spec, generatedMetric) {
   if (!Array.isArray(bundle?.times) || !Array.isArray(bundle.heights) || !Array.isArray(bundle.metrics?.wind)) {
     throw new Error("请选择带有时间、高度和风速矩阵的 DBS 廓线 JSON。");
