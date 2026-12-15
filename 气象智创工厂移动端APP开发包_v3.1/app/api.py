@@ -619,7 +619,7 @@ def h_dataset_import(match, query, body, headers):
     upload_id = str(request.get("upload_id") or "")
     kind = str(request.get("kind") or "")
     mapping = request.get("mapping") or {}
-    if kind not in ("dbs_wide", "dbs_long", "scan", "series"):
+    if kind not in ("dbs_wide", "dbs_long", "dbs_json", "scan", "series"):
         raise ApiError(400, "bad_kind", "请选择数据格式")
     if not isinstance(mapping, dict):
         raise ApiError(400, "bad_mapping", "列映射格式不正确")

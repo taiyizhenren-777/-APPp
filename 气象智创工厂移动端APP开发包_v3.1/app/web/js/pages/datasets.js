@@ -127,6 +127,8 @@ export default {
           disabled: isCurrent,
           onclick: () => setCurrent(item),
         }),
+        item.kind === "dbs" ? el("a", { class: "btn sm", text: "生成应用",
+          href: "#/studio?dataset=" + encodeURIComponent(item.id) }) : null,
         el("button", { class: "btn sm", text: "详情", onclick: () => showDetail(item) }),
         el("button", { class: "btn sm", text: "改名", onclick: () => rename(item) }),
         el("button", { class: "btn sm danger", text: "删除", onclick: () => remove(item) }),
@@ -426,7 +428,7 @@ export default {
           el("label", { text: "数据集名称" }),
           el("input", { class: "input", value: ui.name, oninput: (event) => { ui.name = event.target.value; } }),
         ]);
-        controls.appendChild(kindField);
+        if (ui.kind !== "dbs_json") controls.appendChild(kindField);
         controls.appendChild(nameField);
         previewBox.appendChild(controls);
 
@@ -444,7 +446,10 @@ export default {
               el("label", { text: label }), select,
             ]));
           };
-          if (ui.kind === "dbs_wide") {
+          if (ui.kind === "dbs_json") {
+            mappingBox.append(el("p", { class: "small", text: "已识别 DBS 廓线 · " +
+              (preview.synthetic ? "合成数据 · " : "") + preview.metrics.join(" / ") + "。预览显示前几层风速。" }));
+          } else if (ui.kind === "dbs_wide") {
             ui.mapping.time_col = ui.mapping.time_col || headers[0];
             ui.mapping.metric = ui.mapping.metric || "wind";
             selectField("时间列", "time_col", headers[0]);
@@ -464,7 +469,13 @@ export default {
             ui.mapping.value_col = ui.mapping.value_col || headers[2] || headers[0];
             selectField("时间列", "time_col", headers[0]);
             selectField("高度列", "height_col", headers[1] || headers[0]);
-            selectField("数值列", "value_col", headers[2] || headers[0]);
+            selectField("风速列 (m/s)", "value_col", headers[2] || headers[0]);
+            const direction = ui.mapping.direction_col || "";
+            mappingBox.append(el("div", { class: "field" }, [
+              el("label", { text: "风向列 (°)" }),
+              el("select", { class: "input", onchange: e => { ui.mapping.direction_col = e.target.value; } },
+                [option("", "无风向，仅分析风速", direction), ...headers.map(h => option(h, h, direction))]),
+            ]));
           } else if (ui.kind === "scan") {
             ui.mapping.azimuth_col = ui.mapping.azimuth_col || headers[0];
             ui.mapping.distance_col = ui.mapping.distance_col || headers[1] || headers[0];

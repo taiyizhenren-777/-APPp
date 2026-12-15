@@ -29,7 +29,7 @@ PAIR = re.compile(
     rf"({NUMBER})\s*(?:{HEIGHT_UNIT})?\s*(?:[-~～至到→和与、]|以及)\s*"
     rf"({NUMBER})\s*{HEIGHT_UNIT}", re.I)
 HEIGHT = re.compile(rf"({NUMBER})\s*{HEIGHT_UNIT}", re.I)
-CLOCK = r"(\d{1,2}):(\d{2})"
+CLOCK = r"(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])"
 TIME_RANGE = re.compile(rf"{CLOCK}\s*(?:[-~～到至—]|和)\s*{CLOCK}")
 THRESHOLD_UNIT = r"(?:s\s*(?:\^?\s*[-−]\s*1)|1\s*/\s*s|/\s*s|每秒|m\s*/\s*s|米\s*[/每]\s*秒|km\s*/\s*h|公里\s*[/每]\s*小时)"
 THRESHOLD = re.compile(
@@ -163,7 +163,7 @@ def _clock(hour, minute):
     return f"{int(hour):02d}:{int(minute):02d}"
 
 
-ZH_TIME = r"(凌晨|清晨|上午|中午|下午|傍晚|晚上)?\s*(\d{1,2})[点时](半|\d{1,2}分)?"
+ZH_TIME = r"(凌晨|清晨|上午|中午|下午|傍晚|晚上)?\s*(\d{1,2})\s*[点时](半|\d{1,2}分)?"
 
 
 def _zh_range(match):
@@ -203,9 +203,9 @@ def _formula_bindings(text, previous, metric_text):
     unit = re.search(r"(?:输出单位|指标单位|单位)(?!质量)\s*(?:为|是|:|=)?\s*"
                      r"([A-Za-z%°][A-Za-z0-9%°·/^*-]*|[\u4e00-\u9fff]+(?:/[\u4e00-\u9fff]+)?)", text)
     fields = {}
-    prior_pressure = (previous or {}).get("formula_label") == "动压"
-    if "动压" in metric_text or ("空气密度" in metric_text and prior_pressure):
-        density = re.search(rf"(?:空气)?密度\s*(?:取|设为|改为|调至|为|=)?\s*({NUMBER})"
+    prior_pressure = (previous or {}).get("formula_unit") == "Pa" and "动压" in previous.get("formula_label", "")
+    if "动压" in metric_text or ("密度" in text and prior_pressure):
+        density = re.search(rf"(?:空气)?密度\s*(?:取|设为|改为|改成|调至|调到|为|=)?\s*({NUMBER})"
                             r"\s*(?:kg/m\^?3|千克/立方米|千克每立方米)", text, re.I)
         if not density and not explicit:
             if prior_pressure and "密度" not in text:
@@ -217,7 +217,7 @@ def _formula_bindings(text, previous, metric_text):
             if not math.isfinite(rho) or rho <= 0:
                 raise CompileError("invalid_density", "动压需要正的有限空气密度，单位 kg/m³。")
             fields["formula"] = f"0.5 * {rho} * low * low"
-        fields.update(formula_label="动压", formula_unit="Pa")
+        fields.update(formula_label=previous["formula_label"] if prior_pressure else "动压", formula_unit="Pa")
     elif re.search(r"单位质量(?:的)?动能|比动能", metric_text):
         fields.update(formula="0.5 * low * low", formula_label="单位质量动能", formula_unit="J/kg")
     derived = re.search(r"公式(?!的?(?:阈值|门限|门槛))|均方根|平方|立方|开方|次方|自定义指标|新指标", metric_text)
@@ -247,9 +247,44 @@ def _formula_bindings(text, previous, metric_text):
     return fields
 
 
-def _prompt_bindings(prompt, previous, step_seconds):
+def _normalize_request(prompt):
     text = unicodedata.normalize("NFKC", prompt).replace("–", "-").replace("—", "-").replace("−", "-")
+    text = re.sub(r"(\d+(?:\.\d+)?)\s*×\s*10\s*\^?\s*([+-]\d+)", r"\1e\2", text)
+    # The UI displays instrument timestamps with seconds. A minute-resolution rule can
+    # consume :00, but must not reinterpret minutes and seconds as hours and minutes.
+    text = re.sub(r"(?<![\d:])(\d{1,2}:\d\d):00(?![\d.])", r"\1", text)
+    if re.search(r"\d:\d+:\d|\d{3,}:\d|\d:\d{3,}|\d:\d(?!\d)", text):
+        raise CompileError("invalid_time", "时窗精度为分钟，请用 HH:MM 或 HH:MM:00 指定时刻。")
     text = re.sub(ZH_TIME + r"\s*[-~至到]\s*" + ZH_TIME, _zh_range, text)
+    def single(match):
+        period, hour, minute = match.groups()
+        hour = int(hour)
+        if period in ("下午", "傍晚", "晚上") and hour < 12:
+            hour += 12
+        return _clock(hour, 30 if minute == "半" else int((minute or "0").rstrip("分")))
+    text = re.sub(ZH_TIME + r"(?=\s*(?:开始|起|以后|之后|以前|之前|结束|为止))", single, text)
+    # Remove only an explicitly replaced old value, preserving unrelated parameters.
+    for pattern in (TIME_RANGE.pattern, PAIR.pattern, HEIGHT.pattern, rf"-?{NUMBER}\s*{THRESHOLD_UNIT}"):
+        text = re.sub(rf"从\s*(?:{pattern})\s*(?=(?:修改|调整|改|调|换)(?:为|成|到|至))", "", text, flags=re.I)
+    return text
+
+
+def _prompt_bindings(prompt, previous, step_seconds):
+    text = _normalize_request(prompt)
+    if re.search(r"(?:忽略|跳过|跨越|填补|插值).{0,5}缺测|缺测.{0,6}(?:连续|不断|继续)", text):
+        raise CompileError("missing_rule", "复盘时缺测会中断连续事件，无法跨缺测计数。")
+    if re.search(r"(?:不长于|不要长于|最多|不多于|至多|短于|不超过)\s*(?:连续|持续)?\s*\d+\s*(?:个|分|小时|点|时次)", text):
+        raise CompileError("duration_limit", "目前只能指定最少连续点数或最短持续时间，不能限制最长时段。")
+    if re.search(r"(?:夜里|夜间|白天|清晨|凌晨|晚上|上午|中午|下午|傍晚)(?!\s*\d)", text):
+        raise CompileError("ambiguous_time", "请给出明确的同日时窗，例如 18:00–23:59。")
+    if re.search(r"风向.{0,5}(?:为|是|等于|大于|小于|介于|范围|角度)|[东南西北]风(?:时|的)|排除.{0,6}风向", text):
+        raise CompileError("direction_filter", "风向参与矢量切变计算，暂不支持按风向筛选时次。")
+    if re.search(r"(?:阈值|门槛)(?:以|之)下|(?:优先|排序|倒序).{0,5}(?:展示|显示|排列|筛选)", text):
+        raise CompileError("unsupported_request", "当前按时间顺序列出达到阈值的连续事件。")
+    if re.search(r"导出.{0,4}(?:xlsx?|excel|pdf|word)", text, re.I):
+        raise CompileError("unsupported_format", "支持单文件 HTML、值班简报和逐时次 CSV，暂不支持指定的文档格式。")
+    if re.search(r"恢复默认|重置所有", text):
+        raise CompileError("reset", "可在本次修订里打开原版本，或选择重新生成并写下新需求。")
     if re.search(r"昨天|明天|后天|上周|下周", text):
         raise CompileError("ambiguous_date", "请按所选观测文件给出明确日期和时段，例如 9月2日 03:00–05:00。")
     if re.search(r"(?:只|仅)(?:看|保留|显示|要|取|选).{0,6}(?:最长|最强|最大|最短|最弱|前[一二三四五六七八九十\d])", text):
@@ -261,7 +296,7 @@ def _prompt_bindings(prompt, previous, step_seconds):
     prior_custom = (previous or {}).get("metric") == "formula"
     # Referring to an existing named quantity is not a request to redefine it.
     intent = text.replace(unicodedata.normalize("NFKC", previous["formula_label"]), "") if prior_custom else text
-    targets = re.findall(r"(?:切换|换|改)(?:成|为|到)\s*([^,;。]+)", text)
+    targets = re.findall(r"(?:切换|换|改)(?:成|为|到|看)\s*([^,;。]+)", text)
     target = next((part for part in reversed(targets) if re.search("切变|风矢量差|风速|风力|动压|动能", part)), "")
     metric_text = target or intent
     fields = _formula_bindings(text, previous, metric_text)
@@ -276,6 +311,8 @@ def _prompt_bindings(prompt, previous, step_seconds):
 
     pair = PAIR.search(text)
     heights = HEIGHT.findall(text)
+    if pair and (PAIR.search(text, pair.end()) or HEIGHT.search(text[:pair.start()]) or HEIGHT.search(text[pair.end():])):
+        raise CompileError("ambiguous_height", "一次只能分析一组高度，请注明唯一的下层和上层。")
     if pair:
         fields["lower_m"], fields["upper_m"] = map(float, pair.groups())
     elif len(heights) == 1:
@@ -287,6 +324,8 @@ def _prompt_bindings(prompt, previous, step_seconds):
     if "全天" in text or "全日" in text:
         fields.update(start_time="", end_time="")
     times = TIME_RANGE.search(text)
+    if times and (re.search(CLOCK, text[:times.start()]) or re.search(CLOCK, text[times.end():])):
+        raise CompileError("ambiguous_time", "请为一次复盘指定唯一一段同日时窗。")
     if times:
         fields["start_time"] = _clock(*times.groups()[:2])
         fields["end_time"] = _clock(*times.groups()[2:])
@@ -294,9 +333,9 @@ def _prompt_bindings(prompt, previous, step_seconds):
         for clock in re.finditer(CLOCK, text):
             prefix = text[:clock.start()].rstrip()
             suffix = text[clock.end():].lstrip()
-            if prefix.endswith(("从", "起始", "开始")) or suffix.startswith(("开始", "起")):
+            if prefix.endswith(("从", "起始", "开始")) or suffix.startswith(("开始", "起", "之后", "以后")):
                 fields["start_time"] = _clock(*clock.groups())
-            elif prefix.endswith(("截至", "截止", "结束", "到", "至")) or suffix.startswith(("结束", "为止")):
+            elif prefix.endswith(("截至", "截止", "结束", "到", "至")) or suffix.startswith(("结束", "为止", "以前", "之前")):
                 fields["end_time"] = _clock(*clock.groups())
             else:
                 raise CompileError("ambiguous_time", "请给出开始与结束时刻，例如 03:50–04:40。")
@@ -334,6 +373,8 @@ def _prompt_bindings(prompt, previous, step_seconds):
             amount = -amount
         fields["threshold"] = round(previous["threshold"] + amount, 12)
     if threshold:
+        if re.match(r"\s*(?:×|\*|\^|[eE][+-])", text[threshold.end():]):
+            raise CompileError("invalid_threshold", "请用小数或科学计数法表示阈值，例如 0.020 或 2e-2。")
         unit = threshold.group(2)
         if metric == "formula":
             declared = (fields.get("formula_unit") if fields.get("metric") == "formula"
@@ -351,8 +392,10 @@ def _prompt_bindings(prompt, previous, step_seconds):
             raise CompileError("ambiguous_height", "单层风速只需要一个目标高度；两层间的梯度请选风切变。")
         fields["upper_m"] = None
     title = re.search(r"(?:命名为|标题(?:改为|设为)|名为)[“「\"]([^”」\"]+)[”」\"]", text)
+    if not title:
+        title = re.search(r"标题(?:改为|改成|设为|换成)\s*([^,。;\n]+)", text)
     if title:
-        fields["title"] = title.group(1)
+        fields["title"] = title.group(1).strip("「」“” ")
     return fields
 
 
@@ -559,7 +602,7 @@ def compile_app(prompt, bundle, previous=None):
                 spec, program = read_source(candidate)
                 validate_spec(spec, heights)
                 expected = fields
-                if previous and fields and fields.get("metric") != "formula":
+                if previous and fields and (fields.get("metric") != "formula" or "formula" in fields):
                     expected = local_spec(fields, previous)
                 for key, value in expected.items():
                     if (key == "formula_unit" and fields.get("metric") == "formula" and
