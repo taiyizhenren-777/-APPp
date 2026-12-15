@@ -34,6 +34,19 @@ class StudioEngineTest(unittest.TestCase):
                 {"label": "checks", "eval":
                  "checks.open=true;checkButton.click();({total:checkTotal.innerText,rows:checkRows.rows.length,"
                  "fits:document.documentElement.scrollWidth<=innerWidth+1})"},
+                {"label": "compare", "eval":
+                 "document.getElementById('compare').click();"
+                 "const lab=document.querySelector('dialog.lab[open]');"
+                 "const limit=lab.querySelector('input[name=threshold]');limit.value='0.030';"
+                 "limit.dispatchEvent(new Event('input',{bubbles:true}));"
+                 "const changed=lab.querySelector('.lab-change').textContent;"
+                 "const before=count.textContent;lab.querySelector('form').requestSubmit();"
+                 "const after=count.textContent;document.getElementById('reset').click();"
+                 "({changed,before,after,resetCount:count.textContent})"},
+                {"label": "empty", "eval":
+                 "rules.elements.start_time.value='01:01';rules.elements.end_time.value='01:02';rules.requestSubmit();"
+                 "const emptyChart={points:valid.textContent,hits:hits.textContent,events:count.textContent,"
+                 "marks:trace.childElementCount};document.getElementById('reset').click();emptyChart"},
                 {"label": "threshold", "eval":
                  "rules.elements.threshold.value='0.030';rules.requestSubmit();"
                  "({valid:valid.textContent,hits:hits.textContent,events:count.textContent,code:currentCode.textContent})"},
@@ -78,6 +91,9 @@ class StudioEngineTest(unittest.TestCase):
             self.assertEqual(data["open"]["source"], "风速 < 阈值")
             self.assertTrue(data["select-event"].startswith("2026-09-02 00:"))
             self.assertEqual(data["checks"], {"total": "5 / 5 项通过", "rows": 5, "fits": True})
+            self.assertIn("减少 26", data["compare"]["changed"])
+            self.assertEqual([data["compare"][k] for k in ("before", "after", "resetCount")], ["15", "0", "15"])
+            self.assertEqual(data["empty"], {"points": "0 / 0", "hits": "—", "events": "—", "marks": 0})
             self.assertEqual(data["threshold"]["hits"], "0")
             self.assertEqual(data["threshold"]["events"], "0")
             self.assertIn("0.03", data["threshold"]["code"])

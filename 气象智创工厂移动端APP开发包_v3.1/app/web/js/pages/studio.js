@@ -6,11 +6,12 @@
  */
 import * as api from "../api.js";
 import { state } from "../store.js";
-import { toast } from "../ui.js";
+import { saveFile, toast } from "../ui.js";
 import { analyze, windValue, directionValue } from "../studio-engine.js";
+import { compareRules, sampleCsv } from "../studio-lab.js";
 import { exportHtml } from "../studio-export.js";
 import { methodPanel } from "../studio-verification.js";
-import { windCurtain } from "../studio-curtain.js";
+import { windSurface } from "../studio-surface.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 let uidSeed = 0;
@@ -20,7 +21,7 @@ let uidSeed = 0;
 /* ------------------------------------------------------------------ */
 
 const METRIC_LABEL = { vector_shear: "矢量风切变", wind_speed: "水平风速", formula: "自定义公式" };
-const MODE_LABEL = { model: "模型生成", local: "本地编译", local_fallback: "模型失败后本地编译" };
+const MODE_LABEL = { tuned: "手动调参", model: "模型生成", local: "本地编译", local_fallback: "模型失败后本地编译" };
 
 const FIELDS = [
   ["metric", "指标"],
@@ -37,8 +38,9 @@ const FIELDS = [
 function examplesFor(bundle) {
   const heights = bundle?.heights || [];
   if (!heights.length) return [];
-  const low = heights.includes(127) ? 127 : heights[0];
-  const upper = heights.find(height => height > low);
+  const sorted = [...heights].sort((a, b) => a - b);
+  const low = heights.includes(127) && sorted.at(-1) > 127 ? 127 : sorted[0];
+  const upper = sorted.find(height => height > low);
   const items = [];
   if (upper !== undefined && bundle.metrics.dir?.length) items.push({
     id: "shear", tag: "矢量风切变", title: "两层风切变事件",
@@ -48,7 +50,24 @@ function examplesFor(bundle) {
     prompt: `分析 ${low} 米风速，阈值 8 m/s，至少连续 2 个时次。` });
   items.push({ id: "formula", tag: "自定义指标", title: "用风速生成动压应用",
     prompt: `分析 ${low} 米的动压，空气密度取 1.225 kg/m³，阈值 40 Pa。` });
+  if (upper !== undefined) items.push({
+    id: "rms", tag: "双层公式", title: "均方根风速",
+    prompt: `分析 ${low}–${upper} 米，指标名为双层均方根风速，单位 m/s，公式 Math.sqrt((low*low+high*high)/2)，阈值 8 m/s，至少连续 2 个时次。`,
+    caption: `${low} m 和 ${upper} m 两层风速各自平方，取平均后开方。`,
+  });
   return items;
+}
+
+const SYMBOLS = {
+  shear: "M3 7h16l-4-4M21 17H5l4 4M10 13l4-2",
+  gale: "M2 8h11a3 3 0 1 0-3-3M2 12h17a2 2 0 1 0-2-2M2 16h11a3 3 0 1 1-3 3",
+  formula: "M3 17a10 10 0 1 1 18 0M12 15l5-6M6 11l2 1M12 6v2M5 20h14",
+  rms: "M2 13h3l3 7L12 4h10M14 11l6 6M14 17l6-6",
+};
+function exampleIcon(id) {
+  return sv("svg", { viewBox: "0 0 24 24", width: "24", height: "24", fill: "none", stroke: "currentColor",
+    "stroke-linecap": "round", "stroke-linejoin": "round", "stroke-width": "1.6", "aria-hidden": "true" },
+    [sv("path", { d: SYMBOLS[id] })]);
 }
 
 const COMPASS = ["北", "北东北", "东北", "东东北", "东", "东东南", "东南", "南东南",
@@ -108,10 +127,11 @@ function fmtVal(v) {
   if (!isNum(v)) return "—";
   const a = Math.abs(v);
   if (a === 0) return "0";
+  if (a >= 100000) return v.toExponential(2);
   if (a >= 100) return v.toFixed(0);
   if (a >= 10) return v.toFixed(1);
   if (a >= 1) return v.toFixed(2);
-  return String(Number(v.toPrecision(3)));
+  return String(Number(v.toPrecision(4)));
 }
 
 function fmtDelta(v) {
@@ -483,6 +503,9 @@ export default {
     const params = (ctx && ctx.params) || {};
     const uid = `st${++uidSeed}`;
     let alive = true;
+    let surface, lab;
+    let loading = false;
+    let samplePrompt = "";
     let resizeRaf = 0;
     let resizeObs = null;
     const programs = new WeakMap();
@@ -518,6 +541,8 @@ export default {
 
     return () => {
       alive = false;
+      lab?.close();
+      surface?.dispose();
       cancelAnimationFrame(resizeRaf);
       if (resizeObs) resizeObs.disconnect();
     };
@@ -540,10 +565,13 @@ export default {
       const head = h("header", { class: "st-head" }, [
         h("div", { class: "st-head-text" }, [
           h("h2", { class: "st-title", text: "应用工坊" }),
-          h("p", { class: "st-sub", text: "用中文写判据，在所选风廓线上逐时次验证。可以继续修改，也可以导出独立应用。" }),
+          h("p", { class: "st-sub", text: "用中文描述需求，生成一款能追溯到原始观测的气象应用。" }),
         ]),
         h("div", { class: "st-head-tools" }, [
-          h("label", { class: "st-label", for: `${uid}-ds`, text: "数据集" }),
+          h("div", { class: "st-data-label" }, [
+            h("label", { class: "st-label", for: `${uid}-ds`, text: "观测数据" }),
+            h("a", { href: "#/datasets", text: "导入数据 ↗" }),
+          ]),
           R.dsSelect,
           R.dsMeta,
         ]),
@@ -556,10 +584,12 @@ export default {
 
       page.appendChild(head);
       page.appendChild(R.fatal);
-      page.appendChild(h("div", { class: "st-grid" }, [R.side, R.main]));
+      page.append(h("div", { class: "st-grid" }, [R.side, R.main]), R.library);
     }
 
     function buildComposer() {
+      R.localOnly = h("input", { type: "checkbox", id: uid + "-local", "data-testid": "studio-local" });
+      R.progress = h("div", { class: "st-progress", hidden: true, role: "status" });
       R.modeTag = h("span", { class: "st-chip-tag", "data-testid": "studio-mode-tag", text: "新建" });
       R.prompt = h("textarea", {
         class: "input st-prompt",
@@ -591,19 +621,25 @@ export default {
 
       R.submit = h("button", {
         type: "button", class: "btn primary st-submit", "data-testid": "studio-compile", onclick: () => submit(R.prompt.value),
-      }, "生成判据");
+      }, "生成应用");
       R.error = h("div", { class: "st-error", role: "alert", "data-testid": "studio-error", hidden: true });
 
       return h("section", { class: "st-panel st-compose", "data-testid": "studio-composer", "aria-labelledby": `${uid}-compose-h` }, [
         h("div", { class: "st-panel-head" }, [
-          h("h3", { class: "st-h", id: `${uid}-compose-h` }, [h("label", { for: `${uid}-prompt`, text: "需求" })]),
+          h("h3", { class: "st-h", id: `${uid}-compose-h` }, [h("label", { for: `${uid}-prompt`, text: "描述你的应用" })]),
           R.modeTag,
         ]),
         R.modeSeg,
+        h("p", { class: "st-compose-hint", text: "写下高度、指标和阈值，或直接试用下方示例。" }),
         R.prompt,
         h("div", { class: "st-compose-row" }, [
           R.submit,
           h("span", { class: "st-kbd-hint" }, [h("kbd", { text: "Ctrl" }), "+", h("kbd", { text: "Enter" })]),
+        ]),
+        R.progress,
+        h("div", { class: "st-compiler-option" }, [
+          h("label", { title: "跳过模型服务，使用本地规则编译标准指标或显式公式。" }, [R.localOnly, " 仅用本地规则"]),
+          h("a", { href: "#/settings", text: "模型设置 ↗" }),
         ]),
         R.error,
         R.chipsLabel,
@@ -632,15 +668,14 @@ export default {
 
     function buildEmpty() {
       R.emptyCards = h("div", { class: "st-example-grid" });
-      R.emptyFacts = h("p", { class: "st-empty-facts", "data-testid": "studio-empty-facts" });
-      R.empty = h("section", { class: "st-panel st-empty", "data-testid": "studio-empty" }, [
-        h("h3", { class: "st-empty-title", text: "从一个示例开始" }),
-        h("p", { class: "st-empty-sub", text: "点任一卡片即在当前数据集上编译并计算，之后可以继续追问修改。" }),
-        R.emptyCards,
-        R.emptyFacts,
+      R.library = h("section", { class: "st-library" }, [
+        h("div", { class: "st-library-head" }, [
+          h("h3", { class: "st-empty-title", text: "试运行一个应用" }),
+          h("a", { href: "#/preview", text: "已保存的应用 ↗" }),
+        ]), R.emptyCards,
       ]);
       R.curtain = h("div", { "data-testid": "studio-curtain" });
-      R.empty.prepend(R.curtain);
+      R.empty = h("section", { class: "st-panel st-empty", "data-testid": "studio-empty" }, [R.curtain]);
       return R.empty;
     }
 
@@ -653,10 +688,13 @@ export default {
           "data-testid": `studio-example-${ex.id}`,
           onclick: () => { R.prompt.value = ex.prompt; setMode("new"); submit(ex.prompt); },
         }, [
-          h("span", { class: "st-example-tag", text: ex.tag }),
+          h("div", { class: "st-example-head" }, [
+            h("span", { class: "st-symbol" }, [exampleIcon(ex.id)]),
+            h("span", { class: "st-example-tag", text: ex.tag }),
+            h("span", { class: "st-example-go", text: "运行" }),
+          ]),
           h("span", { class: "st-example-title", text: ex.title }),
-          h("span", { class: "st-example-prompt", text: ex.prompt }),
-          h("span", { class: "st-example-go", text: "运行" }),
+          h("span", { class: "st-example-prompt", text: ex.caption || ex.prompt }),
         ]));
       });
     }
@@ -730,12 +768,19 @@ export default {
         R.tabPanel,
       ]);
 
+      R.compare = h("button", { type: "button", class: "btn primary st-compare", "data-testid": "studio-compare",
+        onclick: openLab }, "对照实验");
+      R.csv = h("button", { type: "button", class: "btn", title: "下载逐时次观测与判定", "data-testid": "studio-csv",
+        onclick: downloadCsv }, "逐时次 CSV");
+      R.track = h("div", { class: "st-track", "aria-label": "本版计算过程", "data-testid": "studio-track" });
+      R.insight = h("div", { class: "st-insight", "data-testid": "studio-insight" });
       R.result = h("div", { class: "st-result", "data-testid": "studio-result", hidden: true }, [
-        h("div", { class: "st-result-bar" }, [R.resultBar, R.saveBtn, R.savedLink, R.exportBtn]),
-        R.kpis,
+        h("div", { class: "st-result-bar" }, [R.resultBar, R.compare, R.saveBtn, R.savedLink, R.exportBtn]),
+        R.track, R.kpis, R.insight,
         R.chartPanel,
         h("div", { class: "st-split" }, [R.eventsPanel, R.evidencePanel]),
         R.verification, R.audit,
+        h("div", { class: "st-archive" }, [h("span", { text: "带走所选时窗内的原始读数、指标值与事件编号" }), R.csv]),
       ]);
 
       bindChart(R.chartHost);
@@ -794,30 +839,59 @@ export default {
     function pickDataset(list) {
       const currentId = state.bootstrap && state.bootstrap.current_dataset && state.bootstrap.current_dataset.id;
       return list.find((d) => d.id === params.dataset)
+        || list.find((d) => d.id === currentId)
         || list.find((d) => d.origin === "builtin" && d.source_path === "seed:2026-09-02")
         || list.find((d) => d.source_path === "seed:2026-09-02")
         || list.find((d) => /09-02/.test(String(d.name || "")) || /2026-09-02/.test(String(d.time_start || "")))
-        || list.find((d) => d.id === currentId)
         || list[0];
     }
 
+    function compatible(spec, bundle) {
+      return spec && (spec.metric !== "vector_shear" || bundle.metrics.dir?.length) &&
+        [spec.lower_m, spec.upper_m].every(z => z == null || bundle.heights.includes(z));
+    }
+
     async function loadBundle(item) {
-      R.dsSelect.disabled = true;
+      if (loading || S.busy) return;
+      loading = true;
+      setBusy(true);
       R.dsSelect.value = item.id;
       R.dsMeta.textContent = "正在载入数据…";
       page.setAttribute("aria-busy", "true");
       try {
         const bundle = await api.get(`/api/datasets/${encodeURIComponent(item.id)}/bundle`);
         if (!alive) return;
-        if (!bundle || !Array.isArray(bundle.times) || !bundle.metrics) throw new Error("数据包缺少 times / metrics");
-        const an = S.spec ? await runAnalysis(S.spec, S.compile, bundle) : null;
-        const prior = S.prevSpec ? await runAnalysis(S.prevSpec, S.revisions[S.revisions[S.current]?.parent]?.compile, bundle) : null;
+        if (!bundle?.times?.length || !bundle.heights?.length || !bundle.metrics?.wind?.length) {
+          throw new Error("该数据集缺少时间、高度或水平风速。请选择含风速的垂直廓线。");
+        }
+        const an = compatible(S.spec, bundle) ? await runAnalysis(S.spec, S.compile, bundle) : null;
+        const prior = an && compatible(S.prevSpec, bundle)
+          ? await runAnalysis(S.prevSpec, S.revisions[S.revisions[S.current]?.parent]?.compile, bundle) : null;
+        if (!alive) return;
+        if (S.spec && !an) {
+          S.spec = S.prevSpec = S.compile = S.an = S.prevAn = null;
+          S.current = -1;
+          S.mode = "new";
+          R.prompt.value = "";
+          toast("新数据缺少所需高度或风向。已保留原版本，请按新数据生成应用。", "info", 5000);
+        }
+        S.hover = null;
+        showError("");
         S.bundle = bundle;
         S.dataset = item;
         R.fatal.hidden = true;
         renderDatasetMeta();
         renderExamples();
-        R.curtain.replaceChildren(windCurtain(bundle));
+        if (!S.spec && (!R.prompt.value || R.prompt.value === samplePrompt)) {
+          samplePrompt = examplesFor(bundle)[0]?.prompt || "";
+          R.prompt.value = samplePrompt;
+        }
+        surface?.dispose();
+        surface = windSurface(bundle, height => {
+          R.prompt.value = `分析 ${height} 米风速，阈值 8 m/s，至少连续 2 个时次。`;
+          R.prompt.focus();
+        });
+        R.curtain.replaceChildren(surface.node);
         if (S.spec) {
           S.an = an;
           S.prevAn = prior;
@@ -837,7 +911,8 @@ export default {
         }
       } finally {
         if (alive) {
-          R.dsSelect.disabled = S.busy;
+          loading = false;
+          setBusy(false);
           page.setAttribute("aria-busy", "false");
         }
       }
@@ -872,10 +947,10 @@ export default {
       const heights = b.heights || [];
       const step = b.step_sec ? `${Math.round(b.step_sec / 60)} 分钟` : "—";
       const parts = [
-        b.date || hhmm(b.times[0]),
+        b.date || String(b.times[0]).slice(0, 10),
         `${b.times.length} 个时次 · ${step}`,
         heights.length ? `${heights.length} 层 ${heights[0]}–${heights[heights.length - 1]} m` : null,
-        total ? `风速缺测 ${pct(bad, total)}` : null,
+        total ? `全层缺测 ${pct(bad, total)}` : null,
       ];
       return parts.filter(Boolean).join(" · ");
     }
@@ -883,7 +958,6 @@ export default {
     function renderDatasetMeta() {
       const facts = datasetFacts();
       R.dsMeta.textContent = facts;
-      R.emptyFacts.textContent = S.dataset ? `当前数据：${S.dataset.name || S.dataset.id}。${facts}。` : "";
     }
 
     function showFatal(message) {
@@ -907,7 +981,7 @@ export default {
       R.error.hidden = !message;
     }
 
-    async function submit(text) {
+    async function submit(text, parameters = null) {
       const prompt = String(text || "").trim();
       if (S.busy) return;
       if (!prompt) {
@@ -920,16 +994,21 @@ export default {
         return;
       }
       showError("");
-      const followup = Boolean(S.spec && S.mode === "followup");
+      const followup = Boolean(S.spec && (parameters || S.mode === "followup"));
       const body = { prompt, dataset_id: S.dataset.id };
       if (followup) body.previous = S.spec;
+      if (parameters) body.parameters = parameters;
+      if (R.localOnly.checked) body.local_only = true;
       const token = ++S.token;
       setBusy(true);
       try {
+        R.progress.hidden = false;
+        R.progress.textContent = parameters ? "正在绑定参数…" : "正在生成模块并校验代码…";
         const res = await api.post("/api/studio/compile", body, { timeout: 110000 });
         if (!alive || token !== S.token) return;
         if (!res || !res.spec || typeof res.spec !== "object") throw new Error("编译结果缺少 spec");
         if (!res.module_url) throw Error("编译服务没有提供可运行的模块。");
+        R.progress.textContent = "正在载入模块并计算 " + S.bundle.times.length + " 个时次…";
         const an = await runAnalysis(res.spec, res);
         if (!alive || token !== S.token) return;
         const prevSpec = followup ? S.spec : null;
@@ -948,7 +1027,7 @@ export default {
           spec: res.spec,
           compile: res,
           parent: followup ? S.current : -1,
-          datasetId: S.dataset.id,
+          datasetId: S.dataset.id, datasetName: S.dataset.name,
           at: new Date().toISOString(),
           summary: { hits: an.hitCount, events: an.events.length, peak: an.peakVal, unit: an.unit },
         };
@@ -965,6 +1044,7 @@ export default {
             R.result.scrollIntoView({ block: "start" });
           });
         }
+        if (!window.matchMedia("(max-width: 760px)").matches) page.scrollIntoView({block: "start"});
         page.dispatchEvent(new CustomEvent("studio:revision", {
           bubbles: true,
           detail: {
@@ -977,9 +1057,10 @@ export default {
             response: res,
           },
         }));
-        toast(followup ? `已更新为 v${revision.v}` : `已生成 v${revision.v}`, "ok");
+        R.resultBar.setAttribute("role", "status");
       } catch (err) {
         if (!alive || token !== S.token) return;
+        if (parameters) throw err;
         showError(`生成失败：${err.message}。需求已保留，可修改后重试。`);
       } finally {
         if (alive && token === S.token) setBusy(false);
@@ -988,17 +1069,19 @@ export default {
 
     function setBusy(busy) {
       S.busy = busy;
+      if (!busy) R.progress.hidden = true;
+      R.localOnly.disabled = R.modeNew.disabled = R.modeFollow.disabled = busy;
       R.submit.disabled = busy;
       R.prompt.disabled = busy;
       R.dsSelect.disabled = busy || !S.datasets.length;
-      R.submit.textContent = busy ? "正在编译，含模型重试最多等待 110 秒…" : (S.spec && S.mode === "followup" ? "提交追问" : "生成判据");
+      R.submit.textContent = busy ? (loading ? "正在载入数据…" : "正在生成…") : (S.spec && S.mode === "followup" ? "提交追问" : "生成应用");
       R.main.setAttribute("aria-busy", busy ? "true" : "false");
       page.classList.toggle("is-busy", busy);
       R.chips.querySelectorAll("button").forEach((b) => { b.disabled = busy; });
       R.emptyCards.querySelectorAll("button").forEach((b) => { b.disabled = busy; });
       if (S.spec) {
         updateSaveButton();
-        R.exportBtn.disabled = busy;
+        R.exportBtn.disabled = R.csv.disabled = R.compare.disabled = busy;
       }
     }
 
@@ -1013,7 +1096,11 @@ export default {
           if (!await loadBundle(priorDataset)) return;
         }
         const an = await runAnalysis(rev.spec, rev.compile);
-        const prevAn = parent ? await runAnalysis(parent.spec, parent.compile) : null;
+        const prevAn = parent && compatible(parent.spec, S.bundle) ? await runAnalysis(parent.spec, parent.compile) : null;
+        if (!alive) return;
+        S.hover = null;
+        R.prompt.value = "";
+        showError("");
         S.spec = rev.spec;
         S.compile = rev.compile;
         S.prevSpec = parent ? parent.spec : null;
@@ -1050,9 +1137,13 @@ export default {
       renderHistory();
       const has = Boolean(S.an);
       R.empty.hidden = has;
+      R.library.hidden = has;
+      page.classList.toggle("has-result", has);
+      if (has) surface?.dispose();
       R.result.hidden = !has;
       if (!has) return;
       renderResultMeta();
+      renderTrack();
       renderKpis();
       renderChartHead();
       drawCharts();
@@ -1068,6 +1159,7 @@ export default {
       const follow = has && S.mode === "followup";
       const cur = S.revisions[S.current];
       R.modeSeg.hidden = !has;
+      page.querySelector(".st-compose label[for]").textContent = follow ? "修改需求" : "描述你的应用";
       R.modeFollow.setAttribute("aria-pressed", follow ? "true" : "false");
       R.modeNew.setAttribute("aria-pressed", follow ? "false" : "true");
       R.modeFollow.textContent = cur ? `在 v${cur.v} 上追问` : "在当前配置上追问";
@@ -1076,7 +1168,7 @@ export default {
       R.prompt.placeholder = follow
         ? "继续修改，例如：阈值调到 0.012；只看 12:00–18:00；最少连续改为 2 个时次"
         : examplesFor(S.bundle)[0]?.prompt || "输入指标、高度和阈值";
-      if (!S.busy) R.submit.textContent = follow ? "提交追问" : "生成判据";
+      if (!S.busy) R.submit.textContent = follow ? "提交追问" : "生成应用";
       R.chipsLabel.textContent = follow ? "常用追问" : "可用示例";
       clear(R.chips);
       const items = follow ? followupSuggestions(S.spec, S.an) : examplesFor(S.bundle).map((ex) => ({ id: ex.id, label: ex.title, prompt: ex.prompt }));
@@ -1153,7 +1245,7 @@ export default {
       clear(R.historyList);
       S.revisions.slice().reverse().forEach((rev) => {
         const index = rev.v - 1;
-        const isCur = index === S.current;
+        const isCur = index === S.current && rev.datasetId === S.dataset.id;
         const sum = rev.summary;
         R.historyList.appendChild(h("li", {}, [
           h("button", {
@@ -1164,9 +1256,10 @@ export default {
             onclick: () => restoreRevision(index),
           }, [
             h("span", { class: "st-rev-v", text: `v${rev.v}` }),
-            h("span", { class: "st-rev-kind", text: rev.followup ? `追问自 v${rev.parent + 1}` : "新建" }),
+            h("span", { class: "st-rev-kind", text: rev.compile?.mode === "tuned" ? "调参自 v" + (rev.parent + 1) : rev.followup ? `追问自 v${rev.parent + 1}` : "新建" }),
             h("span", { class: "st-rev-prompt", text: rev.prompt }),
-            h("span", { class: "st-rev-sum", text: `${sum.events} 个事件 · ${sum.hits} 时次超阈 · 峰值 ${fmtVal(sum.peak)}` }),
+            h("span", { class: "st-rev-ds", text: rev.datasetName || S.datasets.find(d => d.id === rev.datasetId)?.name || "原始数据不可用" }),
+            h("span", { class: "st-rev-sum", text: `${sum.events} 个事件 · ${sum.hits} 时次达阈 · 峰值 ${fmtVal(sum.peak)}` }),
           ]),
         ]));
       });
@@ -1202,8 +1295,8 @@ export default {
           now: an.validCount, before: prev ? prev.validCount : null, beforeText: prev ? `${prev.validCount}/${prev.eligibleCount}` : "",
         },
         { id: "missing", label: "缺测时次", value: String(an.missingCount), now: an.missingCount, before: prev ? prev.missingCount : null, bad: true },
-        { id: "hits", label: "超阈时次", value: String(an.hitCount), now: an.hitCount, before: prev ? prev.hitCount : null },
-        { id: "events", label: "事件", value: String(an.events.length), now: an.events.length, before: prev ? prev.events.length : null },
+        { id: "hits", label: "达阈时次", value: an.validCount ? String(an.hitCount) : "—", now: an.hitCount, before: prev ? prev.hitCount : null },
+        { id: "events", label: "事件", value: an.validCount ? String(an.events.length) : "—", now: an.events.length, before: prev ? prev.events.length : null },
         {
           id: "peak", label: "窗口峰值",
           value: fmtVal(an.peakVal), sub: an.unit, now: an.peakVal, before: prev ? prev.peakVal : null,
@@ -1227,7 +1320,9 @@ export default {
           ]),
           item.time ? h("span", { class: "st-kpi-time", text: `@ ${item.time}` }) : null,
         ]);
-        if (prev && item.before != null) {
+        if (prev && item.before != null && (["coverage", "missing"].includes(item.id) || (prev.validCount && an.validCount)) &&
+            (item.id !== "peak" || (prev.unit === an.unit &&
+            S.prevSpec.metric === S.spec.metric && S.prevSpec.formula === S.spec.formula))) {
           const delta = isNum(item.now) && isNum(item.before) ? item.now - item.before : null;
           const dir = !isNum(delta) || delta === 0 ? "same" : (delta > 0) !== Boolean(item.bad) ? "up" : "down";
           block.appendChild(h("span", { class: `st-kpi-delta is-${dir}`, "data-testid": `studio-kpi-${item.id}-delta` }, [
@@ -1312,7 +1407,7 @@ export default {
       const frame = makeFrame(R.chartHost, timeline, {
         cls: "st-svg st-svg-main",
         height: narrow ? 230 : 290,
-        margin: { l: 48, r: 14, t: 18, b: 40 },
+        margin: { l: 55, r: 18, t: 30, b: 40 },
       });
       const { svg, plot, xs, half } = frame;
       const thr = Number(spec.threshold);
@@ -1330,7 +1425,7 @@ export default {
         sv("pattern", { id: hatchId, width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, [
           sv("line", { class: "st-hatch-line", x1: 0, y1: 0, x2: 0, y2: 6 }),
         ]),
-        sv("clipPath", { id: `${uid}-clip` }, [sv("rect", { x: plot.l, y: plot.t - 12, width: plot.w, height: plot.h + 12 })]),
+        sv("clipPath", { id: `${uid}-clip` }, [sv("rect", { x: plot.l, y: 0, width: plot.w, height: plot.h + plot.t })]),
       ]));
 
       const gBack = sv("g", { "clip-path": `url(#${uid}-clip)` });
@@ -1354,7 +1449,7 @@ export default {
         const bar = sv("rect", { class: "st-event-bar", x, y: plot.t - 10, width: w, height: 5, "data-event": ev.k });
         gBack.appendChild(band);
         gBack.appendChild(bar);
-        if (w > 16) gBack.appendChild(sv("text", { class: "st-event-label", x: x + w / 2, y: plot.t - 12, "text-anchor": "middle", text: `E${ev.k + 1}` }));
+        if (w > 20) svg.appendChild(sv("text", { class: "st-event-label", x: x + w / 2, y: plot.t - 14, "text-anchor": "middle", text: `E${ev.k + 1}` }));
         eventRects.push({ k: ev.k, band, bar });
       });
       svg.appendChild(gBack);
@@ -1657,8 +1752,8 @@ export default {
     function statusText(smp) {
       if (!smp.eligible) return { cls: "out", text: "时窗外" };
       if (!isNum(smp.value)) return { cls: "miss", text: "缺测" };
-      if (smp.hit) return { cls: "hit", text: "超阈" };
-      return { cls: "ok", text: "未超阈" };
+      if (smp.hit) return { cls: "hit", text: "达阈" };
+      return { cls: "ok", text: "未达阈" };
     }
 
     /* ============================== 事件 ============================== */
@@ -1673,7 +1768,7 @@ export default {
           h("p", { text: !an.eligibleCount ? "时窗内没有采样记录。"
             : !an.validCount ? "时窗内没有有效观测，证据不足，无法判断是否达到阈值。"
             : an.hitCount
-            ? `有 ${an.hitCount} 个时次超阈，但没有连续达到 ${isNum(ms) ? ms : "?"} 个时次。`
+            ? `有 ${an.hitCount} 个时次达阈，但没有连续达到 ${isNum(ms) ? ms : "?"} 个时次。`
             : "有效观测均未达到阈值。" }),
           h("p", { class: "st-muted", text: an.validCount ? "可修改阈值、连续点数或时间窗后再比较。" : "可选择有观测的高度或放宽时间窗。" }),
         ]));
@@ -1683,7 +1778,7 @@ export default {
         h("thead", {}, [h("tr", {}, [
           h("th", { scope: "col", text: "#" }),
           h("th", { scope: "col", text: "起止" }),
-          h("th", { scope: "col", class: "num", text: "时长" }),
+          h("th", { scope: "col", class: "num", text: "跨度 / 点数" }),
           h("th", { scope: "col", class: "num", text: "峰值" }),
           h("th", { scope: "col", text: "峰值时刻" }),
         ])]),
@@ -1691,7 +1786,7 @@ export default {
       const tbody = h("tbody");
       an.events.forEach((ev) => {
         const span = (an.samples[ev.end].timestampMs - an.samples[ev.start].timestampMs) / 60000;
-        const dur = isNum(span) ? `${fmtVal(span)} 分 · ${ev.count} 点` : `${ev.count} 点`;
+        const dur = isNum(span) ? `${+span.toFixed(2)} 分 · ${ev.count} 点` : `${ev.count} 点`;
         const peakTime = hhmm(sampleStamp(ev.peakPos));
         const row = h("tr", {
           class: "st-event-row",
@@ -1716,7 +1811,7 @@ export default {
       });
       table.appendChild(tbody);
       R.events.appendChild(h("div", { class: "st-table-wrap" }, table));
-      R.events.appendChild(h("p", { class: "st-muted st-foot", text: `峰值单位 ${an.unit || "—"}；点击一行跳到该事件峰值时刻并查看原始读数。` }));
+      R.events.appendChild(h("p", { class: "st-muted st-foot", text: `峰值单位 ${an.unit || "—"}。跨度按首末采样时刻计算。点选事件可查看峰值读数。` }));
     }
 
     /* ============================== 证据 ============================== */
@@ -1943,7 +2038,7 @@ export default {
             h("tbody", {}, [
               r("有效覆盖", `${S.prevAn.validCount}/${S.prevAn.eligibleCount}`, `${S.an.validCount}/${S.an.eligibleCount}`),
               r("缺测时次", String(S.prevAn.missingCount), String(S.an.missingCount)),
-              r("超阈时次", String(S.prevAn.hitCount), String(S.an.hitCount)),
+              r("达阈时次", String(S.prevAn.hitCount), String(S.an.hitCount)),
               r("事件", String(S.prevAn.events.length), String(S.an.events.length)),
               r("窗口峰值", `${fmtVal(S.prevAn.peakVal)} ${S.prevAn.unit}`, `${fmtVal(S.an.peakVal)} ${S.an.unit}`),
             ]),
@@ -2043,31 +2138,86 @@ export default {
       }
     }
 
+    function openLab() {
+      if (S.busy || !S.an || lab?.open) return;
+      lab = compareRules({
+        bundle: S.bundle, spec: S.spec, result: S.an.raw, run: analyze, name: S.dataset.name,
+        action: "应用为新版本",
+        apply: async candidate => {
+          const keys = ["lower_m", "upper_m", "threshold", "min_samples", "start_time", "end_time"];
+          const params = Object.fromEntries(keys.map(key => [key, candidate[key]]));
+          const desc = [layerText(candidate), "≥ " + candidate.threshold + " " + S.an.unit,
+            "连续 " + candidate.min_samples + " 点", windowText(candidate)].join(" · ");
+          await submit("对照实验 · " + desc, params);
+        },
+      });
+    }
+
+    function renderTrack() {
+      const { an, compile } = S;
+      const jump = (tab, title, detail) => h("button", {
+        type: "button", title: detail, onclick: () => {
+          S.tab = tab;
+          renderTabs();
+          R.audit.scrollIntoView({ block: "start" });
+          R.tabs.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+        },
+      }, title + " ↗");
+      const rev = S.revisions[S.current];
+      R.track.replaceChildren(
+        h("span", { class: "st-track-origin", text: rev?.datasetId && rev.datasetId !== S.dataset.id
+          ? "本版已在新数据上重算" : compile.mode === "model" ? compile.model || "模型生成" : compile.notice,
+          title: compile.notice }),
+        jump("source", "查看源码", "查看本版实际运行的模块"),
+        jump("checks", "校验记录", "检查生成结果与数据绑定"),
+        jump(rev?.followup ? "changes" : "spec", rev?.followup ? "版本差异" : "参数配置", "查看判据详情")
+      );
+      const longest = an.events.reduce((best, e) => !best || e.count > best.count ? e : best, null);
+      const detail = longest
+        ? "最长事件　" + hhmm(sampleStamp(longest.start)) + " – " + hhmm(sampleStamp(longest.end)) +
+          "　连续 " + longest.count + " 个采样点"
+        : !an.eligibleCount ? "时窗内没有采样，请调整起止时间"
+        : !an.validCount ? "时窗内无有效观测，无法判断是否达阈"
+        : an.hitCount ? "有达阈时次，未满足连续点数要求" : "有效观测均未达阈";
+      R.insight.dataset.state = !an.validCount ? "unknown" : longest ? "event" : "quiet";
+      R.insight.replaceChildren(h("span", { text: detail }), h("button", {
+        type: "button", onclick: () => {
+          if (!an.eligibleCount) { openLab(); return; }
+          select(defaultSelection(an));
+          R.evidencePanel.scrollIntoView({ block: "start" });
+        },
+      }, an.eligibleCount ? "查看证据 ↓" : "调整时窗 ↗"));
+    }
+
+    function exportName(suffix) {
+      const name = String(S.spec.title).replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 60);
+      return name + "_v" + S.revisions[S.current].v + suffix;
+    }
+
+    async function downloadCsv() {
+      if (!S.an || S.busy) return;
+      R.csv.disabled = true;
+      try {
+        await saveFile(sampleCsv(S.dataset.name, S.spec, S.an.raw), exportName("_逐时次.csv"), "text/csv");
+      } catch (err) {
+        toast("导出失败：" + err.message, "error", 5000);
+      } finally {
+        if (alive) R.csv.disabled = S.busy;
+      }
+    }
+
     async function doExport() {
       if (!S.spec || !S.an || !S.bundle || S.busy) return;
       R.exportBtn.disabled = true;
       try {
-        const version = S.revisions[S.current].v;
         const html = exportHtml(S.bundle, S.spec, {
           dataset_name: S.dataset.name, source: S.compile.source, mode: MODE_LABEL[S.compile.mode] || S.compile.mode,
         });
-        const filename = String(S.spec.title).replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 60) + "_v" + version + ".html";
-        if (window.WeatherShell?.saveFile) {
-          const saved = await window.WeatherShell.saveFile({ filename, mime: "text/html", content: html });
-          if (saved != null) toast("已保存 " + filename, "ok");
-        } else {
-          const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
-          const link = h("a", { href: url, download: filename, hidden: true });
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 4000);
-          toast("已生成 " + filename, "ok");
-        }
+        await saveFile(html, exportName(".html"), "text/html");
       } catch (err) {
         toast("导出失败：" + err.message, "error", 5000);
       } finally {
-        if (alive) R.exportBtn.disabled = false;
+        if (alive) R.exportBtn.disabled = S.busy;
       }
     }
   },

@@ -23,7 +23,7 @@ function shortRange(item) {
 export default {
   title: "数据管理",
   async mount(root) {
-    const page = el("div", { class: "page" });
+    const page = el("div", { class: "page dataset-library" });
     root.appendChild(page);
 
     let rows = [];
@@ -50,7 +50,7 @@ export default {
           el("h2", { class: "page-title", text: "数据管理" }),
           el("p", {
             class: "page-desc",
-            text: "导入自己的 CSV / Excel，管理内置与导入的数据集；999 与 0.0 严格区分。",
+            text: "导入 CSV、Excel 或 DBS JSON。保留实测零值，单独标记缺测。",
           }),
         ]),
         el("div", { class: "toolbar" }, [
@@ -99,7 +99,7 @@ export default {
       }
       for (const item of sorted) tbody.appendChild(buildRow(item));
 
-      return el("div", { class: "card" }, [
+      return el("div", { class: "card dataset-list" }, [
         el("div", { class: "table-wrap" }, [
           el("table", { class: "table" }, [
             el("thead", {}, [el("tr", {}, [
@@ -133,7 +133,7 @@ export default {
         el("button", { class: "btn sm", text: "改名", onclick: () => rename(item) }),
         el("button", { class: "btn sm danger", text: "删除", onclick: () => remove(item) }),
       ]);
-      return el("tr", {}, [
+      return el("tr", { class: isCurrent ? "is-current" : "" }, [
         el("td", {}, [
           el("div", { text: item.name, style: "font-weight:600" }),
           el("div", { class: "small muted", text: `#${item.id}` }),
@@ -145,13 +145,13 @@ export default {
             text: item.origin === "builtin" ? "内置" : "导入",
           }),
         ]),
-        el("td", { class: "num", text: `${item.rows} × ${item.cols}` }),
-        el("td", { class: "mono small", text: shortRange(item) }),
+        el("td", { class: "num", "data-label": "规模", text: `${item.rows} × ${item.cols}` }),
+        el("td", { class: "mono small", "data-label": "时间", text: shortRange(item) }),
         el("td", {
-          class: "small",
+          class: "small", "data-label": "高度 / 距离",
           text: item.height_min != null ? `${item.height_min} ~ ${item.height_max}` : "--",
         }),
-        el("td", { class: "num", text: pct(item.missing_rate) }),
+        el("td", { class: "num", "data-label": "缺测率", text: pct(item.missing_rate) }),
         el("td", {}, [actions]),
       ]);
     }

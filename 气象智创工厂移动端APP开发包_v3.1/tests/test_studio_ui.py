@@ -41,6 +41,51 @@ def page_step(label, body):
 
 @unittest.skipUnless(ui.CHROME and ui.NODE, "需要 Chrome/Edge 与 Node")
 class StudioUiTest(unittest.TestCase):
+    def test_compare_and_restore_with_a_csv_export(self):
+        server = Server()
+        self.addCleanup(server.stop)
+        server.wait()
+        steps = [
+            {"label": "start", "nav": server.base + "/#/studio",
+             "wait_for": "document.querySelector('[data-testid=studio-example-shear]:enabled')", "timeout": 45000},
+            page_step("compare", """
+              item('local').checked = true;
+              item('example-shear').click();
+              await wait('v1', () => text('spec-version').startsWith('v1 ') && !item('compare').disabled);
+              item('compare').click();
+              const dialog = document.querySelector('dialog.lab[open]');
+              const field = dialog.querySelector('[name=threshold]');
+              field.value = '0.030';
+              field.dispatchEvent(new Event('input', {bubbles:true}));
+              const notice = dialog.querySelector('.lab-change').textContent;
+              const before = summary();
+              dialog.querySelector('[type=submit]').click();
+              await wait('v2', () => text('spec-version').startsWith('v2 ') && !item('compare').disabled);
+              const revised = summary(), mode = text('compile-mode');
+              item('rev-1').click();
+              await wait('恢复 v1', () => text('spec-version').startsWith('v1 '));
+              let csv;
+              window.WeatherShell = { saveFile: async request => { csv = request; return true; } };
+              item('csv').click();
+              await wait('导出 CSV', () => !!csv);
+              const lines = csv.content.trim().split(/\\r?\\n/);
+              return {before, revised, notice, mode, restored:summary(), mime:csv.mime,
+                rows:lines.length-1, hits:lines.filter(line => line.includes('"达阈"')).length};
+            """),
+        ]
+        config = {"chrome": ui.CHROME, "port": ui.free_port(), "origin": server.base,
+                  "cookie": server.token, "mobile": {"width": 360, "height": 780}, "steps": steps}
+        result = subprocess.run([ui.NODE, ui.RUNNER, json.dumps(config)], capture_output=True, timeout=150)
+        self.assertTrue(result.stdout, result.stderr.decode("utf-8", "replace"))
+        report = json.loads(result.stdout)
+        self.assertTrue(report["ok"], json.dumps(report, ensure_ascii=False, indent=2))
+        data = report["results"][-1]["value"]
+        self.assertIn("减少 26", data["notice"])
+        self.assertEqual(data["mode"], "手动调参")
+        self.assertEqual(data["before"], data["restored"])
+        self.assertEqual((data["before"]["events"], data["revised"]["events"]), (15, 0))
+        self.assertEqual((data["mime"], data["rows"], data["hits"]), ("text/csv", 144, 26))
+
     def test_revise_save_and_reopen_at_390px(self):
         server = Server()
         self.addCleanup(server.stop)

@@ -1,4 +1,5 @@
 import { analyze, engineSource } from "./studio-engine.js";
+import { compareRules, sampleCsv, labStyle } from "./studio-lab.js";
 
 function mountReport(run, verify, initialSpec, firstBundle, metadata) {
   const byId = id => document.getElementById(id);
@@ -43,8 +44,9 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
   }
 
   function metricControls(metric) {
-    field("upper_m").disabled = metric === "wind_speed";
-    field("upper_m").required = metric === "vector_shear";
+    const paired = metric === "vector_shear" || (metric === "formula" && formulaSpec?.upper_m != null);
+    field("upper_m").disabled = !paired;
+    field("upper_m").required = paired;
     field("threshold").min = metric === "formula" ? "" : "0";
     byId("thresholdUnit").textContent = units[metric];
   }
@@ -68,7 +70,13 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
     const sample = result.samples[index];
     const box = byId("reading");
     box.replaceChildren();
+    byId("currentTime").textContent = sample ? sample.time + "　" + quantity(sample.value) : "无采样";
+    byId("eventList").querySelectorAll("button").forEach((button, i) => {
+      const event = result.events[i];
+      button.setAttribute("aria-pressed", String(!!sample && index >= event.startIndex && index <= event.endIndex));
+    });
     if (!sample) {
+      drawTrace();
       box.append(element("p", "当前时窗没有可回看的采样点。"));
       return;
     }
@@ -102,7 +110,12 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
     if (!inWindow.length) return;
     const width = Math.max(240, Math.round(plot.getBoundingClientRect().width));
     plot.setAttribute("viewBox", "0 0 " + width + " 138");
-    const left = 48, right = width - 12, top = 11, bottom = 104;
+    const tickLabel = value => {
+      const digits = spec.metric === "wind_speed" ? 1 : 3;
+      const fixed = value.toFixed(digits);
+      return fixed.length > 7 || (value && +fixed === 0) ? value.toExponential(1) : fixed;
+    };
+    const left = 61, right = width - 12, top = 11, bottom = 104;
     const byTime = inWindow.every((s, i) => Number.isFinite(s.timestampMs) &&
       (i === 0 || s.timestampMs > inWindow[i - 1].timestampMs));
     const axisValue = s => byTime ? s.timestampMs : s.index;
@@ -117,23 +130,29 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
     const yMax = maximum + padding;
     const y = v => bottom - (bottom - top) * (v - yMin) / (yMax - yMin);
     function label(value, px, py, anchor) {
-      const text = svg("text", { x: px, y: py, "text-anchor": anchor, fill: "#51666a", "font-size": 11 });
+      const text = svg("text", { x: px, y: py, "text-anchor": anchor, fill: "var(--sub)", "font-size": 11 });
       text.textContent = value;
       plot.append(text);
     }
     for (let i = 0; i <= 2; i += 1) {
       const h = top + (bottom - top) * i / 2;
-      plot.append(svg("line", { x1: left, x2: right, y1: h, y2: h, stroke: "#d3dcd8" }));
-      label((yMax - (yMax - yMin) * i / 2).toFixed(spec.metric === "wind_speed" ? 1 : 3), left - 6, h + 4, "end");
+      plot.append(svg("line", { x1: left, x2: right, y1: h, y2: h, stroke: "var(--border)" }));
+      label(tickLabel(yMax - (yMax - yMin) * i / 2), left - 6, h + 4, "end");
     }
-    const tickSamples = inWindow.length <= 2 ? inWindow
-      : [inWindow[0], inWindow[Math.floor(inWindow.length / 2)], inWindow.at(-1)];
+    const tickSamples = [inWindow[0]];
+    const intervals = Math.min(8, Math.floor((right - left) / 86));
+    for (let i = 1; i < intervals; i++) {
+      const target = left + (right - left) * i / intervals;
+      const closest = inWindow.reduce((a, b) => Math.abs(x(a.index) - target) < Math.abs(x(b.index) - target) ? a : b);
+      if (x(closest.index) - x(tickSamples.at(-1).index) > 60 && right - x(closest.index) > 60) tickSamples.push(closest);
+    }
+    if (inWindow.length > 1) tickSamples.push(inWindow.at(-1));
     tickSamples.forEach((s, i) => {
       const time = String(s.time).match(/(?:^|[ T])(\d\d:\d\d)/)?.[1] || String(s.time);
       label(time, x(s.index), 132, i === 0 ? "start" : i === tickSamples.length - 1 ? "end" : "middle");
     });
     plot.append(svg("line", { x1: left, x2: right, y1: y(spec.threshold), y2: y(spec.threshold),
-      stroke: "#a95c27", "stroke-dasharray": "6 5" }));
+      stroke: "var(--gold)", "stroke-dasharray": "6 5" }));
     let line = "";
     let previous = null;
     const dots = [];
@@ -141,20 +160,20 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
       if (sample.value === null) {
         previous = null;
         plot.append(svg("line", { x1: x(sample.index), x2: x(sample.index),
-          y1: bottom + 4, y2: bottom + 9, stroke: "#8e9599", "stroke-width": 2 }));
+          y1: bottom + 4, y2: bottom + 9, stroke: "var(--missing)", "stroke-width": 2 }));
         continue;
       }
       const adjacent = previous && sample.contiguous && sample.index === previous.index + 1;
       line += (adjacent ? " L" : " M") + x(sample.index) + " " + y(sample.value);
       if (sample.hit || !adjacent) dots.push(svg("circle", {
-        cx: x(sample.index), cy: y(sample.value), r: sample.hit ? 2.6 : 1.6, fill: sample.hit ? "#ac591e" : "#0e7065",
+        cx: x(sample.index), cy: y(sample.value), r: sample.hit ? 2.6 : 1.6, fill: sample.hit ? "var(--gold)" : "var(--aqua)",
       }));
       previous = sample;
     }
-    plot.append(svg("path", { d: line, fill: "none", stroke: "#0e7065", "stroke-width": 2.4 }));
+    plot.append(svg("path", { d: line, fill: "none", stroke: "var(--aqua)", "stroke-width": 2.4 }));
     dots.forEach(dot => plot.append(dot));
     if (selected !== null && result.samples[selected]?.eligible) {
-      plot.append(svg("line", { x1: x(selected), x2: x(selected), y1: top, y2: bottom + 9, stroke: "#1e3645" }));
+      plot.append(svg("line", { x1: x(selected), x2: x(selected), y1: top, y2: bottom + 9, stroke: "var(--ink)" }));
     }
     plot.onclick = event => {
       const position = event.clientX - plot.getBoundingClientRect().left;
@@ -172,8 +191,8 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
     byId("scope").textContent = labels[spec.metric] + "  /  " + heightLabel() + "  /  " + (spec.start_time || "00:00") +
       "–" + (spec.end_time || "23:59") + "  /  ≥ " + spec.threshold + " " + result.unit;
     byId("valid").textContent = result.validCount + " / " + inWindow.length;
-    byId("hits").textContent = result.hitCount;
-    byId("count").textContent = result.events.length;
+    byId("hits").textContent = result.validCount ? result.hitCount : "—";
+    byId("count").textContent = result.validCount ? result.events.length : "—";
     byId("peak").textContent = result.peak === null ? "无有效观测" : quantity(result.peak);
     const note = result.missingHeights.length
       ? "数据中没有 " + result.missingHeights.join("、") + " m 层。请从实际层表选择，高度不做替换。"
@@ -203,7 +222,10 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
       const endLabel = sameDate && times[1].length > 11 ? times[1].slice(11) : times[1];
       btn.append(element("strong", times[0] + " — " + endLabel),
         element("span", (event === longest ? "最长段 · " : "") + event.count + " 个采样点 · 峰值 " + quantity(event.peak)));
-      btn.onclick = () => updateEvidence(event.peakIndex);
+      btn.onclick = () => {
+        updateEvidence(event.peakIndex);
+        if (window.innerWidth < 730) byId("reading").parentElement.scrollIntoView({ block: "center" });
+      };
       events.append(btn);
     }
     byId("method").textContent = spec.metric === "formula"
@@ -240,9 +262,9 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
     const metric = field("metric").value;
     const update = {
       ...(metric === "formula" ? formulaSpec : {}),
-      title: spec.title === titles[spec.metric] ? titles[metric] : spec.title,
+      title: metric === initialSpec.metric ? initialSpec.title : titles[metric],
       metric, lower_m: field("lower_m").valueAsNumber,
-      upper_m: metric === "wind_speed" || !field("upper_m").value ? null : field("upper_m").valueAsNumber,
+      upper_m: field("upper_m").disabled ? null : field("upper_m").valueAsNumber,
       threshold: field("threshold").valueAsNumber,
       min_samples: Number(field("min_samples").value), start_time: field("start_time").value,
       end_time: field("end_time").value,
@@ -251,6 +273,7 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
       const next = run(bundle, update);
       spec = update;
       result = next;
+      selected = null;
       byId("status").textContent = "已按新条件重算";
       paint();
     } catch (err) {
@@ -262,7 +285,9 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
     const file = input.files[0];
     if (!file) return;
     try {
+      if (file.size > 32 * 1024 * 1024) throw Error("请选择 32 MB 以内的单份廓线。");
       const replacement = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
+      validateReplacement(replacement);
       const next = run(replacement, spec);
       bundle = replacement;
       datasetName = bundle.name || file.name;
@@ -287,9 +312,61 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
     }
   };
   window.addEventListener("resize", drawTrace);
+  function validateReplacement(data) {
+    const { times, heights, metrics } = data || {};
+    if ((data.kind && data.kind !== "dbs") || !Array.isArray(heights) || !Array.isArray(times) ||
+        !times.length || !heights.length || times.length > 100000 || heights.length > 4096 ||
+        heights.some(h => !Number.isFinite(h) || h < 0) || new Set(heights).size !== heights.length) {
+      throw Error("请检查 DBS 时间表与高度层表，高度须为不重复的非负数。");
+    }
+    let previous = -Infinity;
+    for (const time of times) {
+      const stamp = timestamp(time);
+      if (typeof time !== "string" || !Number.isFinite(stamp) || stamp <= previous) {
+        throw Error("时间须有效、递增且不重复。");
+      }
+      previous = stamp;
+    }
+    for (const matrix of [metrics?.wind, ...(metrics?.dir == null ? [] : [metrics.dir])]) {
+      if (!Array.isArray(matrix) || matrix.length !== times.length || matrix.some(row =>
+        !Array.isArray(row) || row.length !== heights.length || row.some(v => v !== null && !Number.isFinite(v)))) {
+        throw Error("风速、风向矩阵须与时次和高度一一对应，缺测请填 null。");
+      }
+    }
+  }
+  byId("compare").onclick = () => compareRules({
+    bundle, spec, result, run, name: datasetName, action: "应用试算",
+    apply: (rule, next) => {
+      spec = rule;
+      result = next;
+      selected = null;
+      syncForm();
+      paint();
+      byId("status").textContent = "已应用 B 版参数，随附观测与初始版本仍可还原。";
+    },
+  });
+  byId("reset").onclick = () => {
+    spec = initialSpec;
+    bundle = firstBundle;
+    datasetName = metadata.dataset_name || bundle.name || bundle.date || "随附观测";
+    result = run(bundle, spec);
+    selected = null;
+    syncForm();
+    paint();
+    byId("status").textContent = "已还原随附数据与初始条件";
+  };
+  function download(content, name, type) {
+    const link = element("a");
+    link.href = URL.createObjectURL(new Blob([content], { type: type + ";charset=utf-8" }));
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+  }
+  byId("csv").onclick = () => download(sampleCsv(datasetName, spec, result), "风场逐时次判定.csv", "text/csv");
+  byId("print").onclick = () => window.print();
   byId("brief").onclick = () => {
     const lines = [spec.title, datasetName + " · " + sourceLabel(), byId("scope").textContent,
-      byId("coverage").textContent, "超阈时次 " + result.hitCount + "，连续事件 " + result.events.length,
+      byId("coverage").textContent, result.validCount ? "达阈时次 " + result.hitCount + "，连续事件 " + result.events.length : "无有效观测，无法判定",
       byId("continuity").textContent, byId("method").textContent, ""];
     for (const event of result.events) lines.push(result.samples[event.startIndex].time + " 至 " +
       result.samples[event.endIndex].time + " · " + event.count + " 点 · 峰值 " + quantity(event.peak));
@@ -299,11 +376,7 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
       for (const r of sample.readings) lines.push(r.height + " m · 风速 " +
         (r.wind === null ? "缺测" : r.wind + " m/s") + " · 风向 " + (r.dir === null ? "缺测" : r.dir + "°"));
     }
-    const link = element("a");
-    link.href = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\n")], { type: "text/plain;charset=utf-8" }));
-    link.download = "风场值班简报.txt";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    download("\uFEFF" + lines.join("\n"), "风场值班简报.txt", "text/plain");
   };
 
   byId("generation").textContent = metadata.mode || "本地应用";
@@ -366,272 +439,152 @@ export function exportHtml(bundle, spec, metadata = {}) {
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>风场观测复盘</title><style>
 :root {
-  color-scheme:light;
-  --ink:#193746;
-  --secondary:#51666a;
-  --line:#cbd7d3;
-  --green:#0d645a;
-  --paper:#f3f5ee;
-  --white:#fffef9;
+  color-scheme: dark;
+  --bg: #07101e; --panel: #0d1d30; --border: #253d56; --ink: #edf6ff; --sub: #abc0d7;
+  --aqua: #64efdb; --sky: #83baff; --gold: #ffc381; --missing: #b4a4d5; --input: #081525;
+  font: 15px/1.55 "Segoe UI","Noto Sans SC","Microsoft YaHei",sans-serif;
+  background: var(--bg); color: var(--ink); font-variant-numeric: tabular-nums;
 }
-* {
-  box-sizing:border-box;
+* { box-sizing: border-box; }
+body { margin: 0; background: radial-gradient(ellipse 800px 450px at 72% 0,#11335475,transparent); }
+h1,h2,h3,p { margin: 0; overflow-wrap: anywhere; }
+h1 { margin: 9px 0; line-height: 1.24; font-size: clamp(24px,3vw,40px); letter-spacing: .02em; }
+h2 { font-size: 18px; margin-bottom: 9px; }
+h3 { font-size: 16px; margin: 12px 0 7px; }
+p { color: var(--sub); margin: 4px 0; }
+.mast,main { width: min(1170px,94vw); margin: auto; }
+.mast { display: flex; align-items: center; gap: 12px; justify-content: space-between; padding: 25px 2px 17px; }
+.mast > div { min-width: 0; }
+.brand { color: var(--aqua); font-size: 13px; letter-spacing: .08em; display: flex; align-items: center; gap: 9px; }
+.brand svg { height: 28px; width: 28px; }
+.brand small { font: 11px "Bahnschrift",sans-serif; letter-spacing: .17em; }
+#scope { margin-top: 6px; font-size: 14px; color: var(--ink); }
+#dataset,.note,.legend,#status { color: var(--sub); font-size: 13px; }
+main { display: grid; gap: 14px; padding-bottom: 44px; }
+.metrics,.columns { display: grid; gap: 14px; grid-template-columns: repeat(4,minmax(0,1fr)); }
+.columns { grid-template-columns: minmax(0,1fr) minmax(0,1.15fr); }
+.metric,.panel {
+  min-width: 0; padding: 17px 22px; border: 1px solid var(--border);
+  border-radius: 15px; background: var(--panel);
 }
-body {
-  margin:0;
-  background:var(--paper);
-  color:var(--ink);
-  font:16px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;
+.metric { display: grid; gap: 3px; padding-block: 13px; }
+.metric small { color: var(--sub); font-size: 14px; }
+.metric strong { font: 600 clamp(22px,2.4vw,34px)/1.2 "Bahnschrift","Segoe UI",sans-serif; overflow-wrap: anywhere; }
+#peak { color: var(--aqua); }
+#hits,#count { color: var(--gold); }
+.trace { width: 100%; height: 171px; display: block; cursor: crosshair; }
+.trace text { font-family: Consolas,monospace; }
+.legend,.actions,.axis,.panel-title { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; }
+.legend b { margin-right: 5px; }
+.panel-title { justify-content: space-between; margin-bottom: 4px; }
+.panel-title h2 { margin: 0; }
+.panel-title .note { margin: 0; }
+.axis { justify-content: space-between; margin-top: 8px; font-size: 13px; }
+.axis label { flex: 1 1 320px; display: flex; gap: 12px; justify-content: flex-start; align-items: center; flex-wrap: wrap; }
+.axis output { color: var(--aqua); font-weight: 600; }
+.axis input { min-width: 120px; margin: 0; flex: 1; accent-color: var(--aqua); cursor: pointer; }
+.controls { display: grid; gap: 10px; align-items: end; grid-template-columns: 1.4fr repeat(6,minmax(0,1fr)) .7fr; }
+.controls label,.actions label { display: grid; gap: 6px; color: var(--sub); font-size: 13px; min-width: 0; }
+.controls :is(select,input),.file {
+  border: 1px solid var(--border); background: var(--input); color: var(--ink); padding: 6px 9px;
+  min-width: 0; width: 100%; border-radius: 8px; height: 39px; font: inherit; font-size: 14px;
 }
-button,input,select {
-  font:inherit;
-}
-button,select,input {
-  color:var(--ink);
-}
+.actions { gap: 9px; margin-top: 14px; align-items: end; }
+.mast .actions { margin-top: 0; justify-content: flex-end; }
+.actions label { width: min(100%,360px); margin-right: auto; }
 button {
-  cursor:pointer;
+  height: auto; min-height: 39px; padding: 7px 14px; border: 1px solid var(--aqua); color: #07262f;
+  border-radius: 9px; background: var(--aqua); font: inherit; font-weight: 650; cursor: pointer;
 }
-button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible {
-  outline:3px solid #b16d27;
-  outline-offset:3px;
+button:not(.event) { white-space: nowrap; font-size: 14px; }
+.secondary,.event { background: var(--input); border-color: var(--border); color: var(--ink); }
+button:hover { filter: brightness(1.12); border-color: var(--aqua); }
+button:disabled,input:disabled { cursor: default; opacity: .44; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+#status { margin: 12px 0 0; color: var(--gold); }
+#status:empty { display: none; }
+#eventList { max-height: 281px; overflow: auto; display: grid; gap: 6px; scrollbar-width: thin; padding: 3px; }
+.event { display: grid; gap: 4px; text-align: left; font-size: 14px; overflow-wrap: anywhere; }
+.event[aria-pressed=true] { border-color: var(--aqua); background: #5cf4df11; }
+.event span { color: var(--sub); font-size: 13px; font-weight: normal; }
+#reading h3 { color: var(--aqua); }
+table { width: 100%; border-collapse: collapse; margin-block: 12px; font-size: 14px; }
+td,th { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; overflow-wrap: anywhere; }
+th { color: var(--sub); }
+summary { cursor: pointer; font-weight: bold; }
+details[open] summary { margin-bottom: 12px; color: var(--aqua); }
+pre { background: var(--input); padding: 16px; border-radius: 9px; max-height: 340px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; }
+@media(max-width: 1120px) {
+  .controls { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .metric { padding: 12px 14px; }
 }
-header {
-  background:#173b3f;
-  color:white;
-  border-bottom:4px solid #cca666;
+@media(max-width: 730px) {
+  :root { font-size: 14px; }
+  .mast { display: grid; padding-block: 17px 12px; }
+  .mast .actions { justify-content: flex-start; }
+  .metrics,.controls { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .columns { grid-template-columns: minmax(0,1fr); }
+  .columns .panel:last-child { order: -1; }
+  .metrics,main,.columns { gap: 9px; }
+  main { grid-template-columns: minmax(0,1fr); }
+  .panel { padding: 14px; }
+  .metric { padding: 12px; }
+  .metric small { font-size: 12px; }
+  .metric strong { font-size: 20px; }
+  .brand small { font-size: 9px; }
+  .legend { gap: 5px 12px; font-size: 12px; }
+  .actions { gap: 7px; }
+  button { padding-inline: 10px; }
+  .axis output { width: 100%; }
+  .axis input { flex-basis: 100%; }
+  .axis { gap: 0; }
+  .axis label { gap: 5px; }
+  #timeAxis { font-size: 11px; }
+  td,th { padding: 7px 3px; font-size: 12px; }
+  #checks table { table-layout: fixed; }
 }
-header>div,main {
-  max-width:1120px;
-  margin:auto;
-  padding:28px clamp(16px,4vw,48px);
+@page { margin: 13mm; }
+@media print {
+  :root { color-scheme: light; --bg: white; --panel: white; --border: #bdccd8; --ink: #182538; --sub: #304a61;
+    --aqua: #02655e; --gold: #a24610; --missing: #7c649b; --input: white; font-size: 10pt; }
+  body { background: white; }
+  .mast,main { display: block; width: 100%; padding: 0; }
+  .actions,.controls-panel,details,.axis input,.lab,.brand svg { display: none !important; }
+  #timeAxis { font-size: 10pt; }
+  .metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .columns { display: flex; flex-direction: column; gap: 0; }
+  .columns .panel:last-child { order: -1; }
+  .panel,.metrics { break-inside: avoid; margin-top: 8pt; }
+  .metric,.panel { border-radius: 0; padding: 9pt; }
+  .columns .panel:first-child { break-inside: auto; }
+  #eventList { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); max-height: none; overflow: visible; }
+  .event { break-inside: avoid; padding: 5pt; }
+  .metric strong { font-size: 14pt; }
 }
-header>div {
-  padding-top:35px;
-  padding-bottom:28px;
-}
-.brand {
-  font-size:13px;
-  letter-spacing:.12em;
-  color:#b7d5c6;
-  font-weight:650;
-}
-h1,h2,h3,p {
-  margin:0;
-}
-h1 {
-  font-size:clamp(1.6rem,4vw,2.75rem);
-  line-height:1.15;
-  margin:13px 0;
-}
-h2 {
-  font-size:1.18rem;
-}
-h3 {
-  font-size:1rem;
-}
-#dataset {
-  color:#d1e0d7;
-}
-#scope {
-  font-variant-numeric:tabular-nums;
-  color:#ddc398;
-  margin-top:4px;
-}
-.metrics {
-  display:grid;
-  grid-template-columns:repeat(4,1fr);
-  border-top:1px solid var(--ink);
-  border-bottom:1px solid var(--ink);
-  margin-bottom:20px;
-}
-.metric {
-  padding:14px 8px;
-  min-width:0;
-}
-.metric small,.legend,.note,label,.event span {
-  color:var(--secondary);
-}
-.metric strong {
-  display:block;
-  font:650 clamp(1.05rem,3vw,2rem)/1.4 "Segoe UI",sans-serif;
-  font-variant-numeric:tabular-nums;
-}
-.panel {
-  background:var(--white);
-  border:1px solid var(--line);
-  border-radius:10px;
-  padding:clamp(16px,3vw,25px);
-  margin-top:15px;
-}
-.controls {
-  display:flex;
-  align-items:end;
-  gap:10px 14px;
-  flex-wrap:wrap;
-  margin-top:12px;
-}
-label {
-  display:flex;
-  flex-direction:column;
-  gap:4px;
-  font-size:.83rem;
-}
-input,select {
-  max-width:100%;
-  border:1px solid #aabcb4;
-  border-radius:5px;
-  background:white;
-  padding:7px 8px;
-}
-input[type=number] {
-  width:96px;
-}
-input[disabled] {
-  opacity:.45;
-}
-button,.action {
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  border:1px solid var(--green);
-  border-radius:5px;
-  background:var(--green);
-  color:white;
-  padding:8px 13px;
-  font-weight:600;
-  cursor:pointer;
-}
-.secondary {
-  color:var(--green);
-  background:white;
-}
-.action input {
-  max-width:min(100%,240px);
-}
-.file {
-  max-width:100%;
-  font-size:.82rem;
-}
-#status {
-  min-height:1.5em;
-  color:var(--green);
-  margin:8px 0 0;
-}
-.legend,.note,.event span {
-  font-size:.85rem;
-}
-.legend {
-  display:flex;
-  gap:12px;
-  flex-wrap:wrap;
-}
-.legend b {
-  margin-right:4px;
-}
-.trace {
-  display:block;
-  width:100%;
-  height:150px;
-  cursor:crosshair;
-}
-#cursor {
-  width:100%;
-  accent-color:var(--green);
-  padding:0;
-}
-.columns {
-  display:grid;
-  grid-template-columns:1fr 1fr;
-  gap:16px;
-}
-.event {
-  background:transparent;
-  color:var(--ink);
-  border:0;
-  border-bottom:1px solid var(--line);
-  border-radius:0;
-  padding:11px 0;
-  display:grid;
-  justify-content:start;
-  text-align:left;
-  width:100%;
-}
-.event:hover {
-  color:var(--green);
-  background:#eef4ed;
-}
-#eventList {
-  max-height:315px;
-  overflow:auto;
-}
-#reading h3 {
-  font-family:Consolas,monospace;
-  color:var(--green);
-  margin:12px 0 4px;
-}
-table {
-  width:100%;
-  border-collapse:collapse;
-  margin-top:12px;
-}
-td,th {
-  text-align:left;
-  padding:7px 4px;
-  border-bottom:1px solid var(--line);
-  font-variant-numeric:tabular-nums;
-}
-th {
-  font-size:.83rem;
-}
-.actions {
-  display:flex;
-  align-items:center;
-  flex-wrap:wrap;
-  gap:15px;
-  margin-top:16px;
-}
-summary {
-  cursor:pointer;
-  font-weight:650;
-}
-pre {
-  overflow:auto;
-  background:#f2f5ef;
-  padding:12px;
-  font-size:.8rem;
-}
-details h3 {
-  margin:15px 0 4px;
-}
-@media(max-width:650px) {
-  .metrics {
-    grid-template-columns:repeat(2,minmax(0,1fr));
-  }
-  .columns {
-    grid-template-columns:1fr;
-    gap:0;
-  }
-  .controls>label {
-    flex:1 0 40%;
-  }
-  .controls input,.controls select {
-    width:100%;
-  }
-  .trace {
-    height:120px;
-  }
-}
-#sourceFile {overflow-wrap:anywhere}
 </style></head><body>
-<header><div><div class="brand">气象智创工厂 · 离线复盘应用</div><h1 id="title">风场观测复盘</h1><p id="dataset"></p><p id="scope"></p></div></header>
+<header class="mast"><div>
+<div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="a" x2="0.7" y2="1">
+      <stop stop-color="#cbfff4"/><stop offset=".53" stop-color="#52edda"/><stop offset="1" stop-color="#459aff"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#a)">
+    <path d="M4 19C10 5 25 1 37 8C23 5 21 24 4 19Z"/>
+    <path d="M2 25C23 31 27 5 43 14C27 14 22 42 2 25Z"/>
+    <path d="M7 34C24 39 31 16 46 21C39 26 25 51 7 34Z"/>
+    <path d="M21 43C31 42 40 29 45 28C42 40 31 46 21 43Z"/>
+  </g>
+</svg> 气象智创工厂 <small>OFFLINE &nbsp;/&nbsp; 离线复盘</small></div>
+<h1 id="title">风场观测复盘</h1><p id="dataset"></p><p id="scope"></p></div>
+<div class="actions"><button id="compare">对照实验</button><button class="secondary" id="reset">还原初始版本</button></div></header>
 <main><section class="metrics" aria-label="观测统计">
-<div class="metric"><small>有效 / 窗内时次</small><strong id="valid"></strong></div><div class="metric"><small>超阈时次</small><strong id="hits"></strong></div>
+<div class="metric"><small>有效 / 窗内时次</small><strong id="valid"></strong></div><div class="metric"><small>达阈时次</small><strong id="hits"></strong></div>
 <div class="metric"><small>连续事件</small><strong id="count"></strong></div><div class="metric"><small>窗内峰值</small><strong id="peak"></strong></div></section>
-<section class="panel"><h2>观测时序</h2><p class="note" id="coverage"></p><svg class="trace" id="trace" viewBox="0 0 720 122" preserveAspectRatio="none" role="img" aria-label="观测时序，可拖动下方滑块查看原始读数"></svg>
-<p class="legend"><span><b style="color:#0e7065">━</b>有效数值</span><span><b style="color:#ac591e">●</b>达到阈值</span><span><b style="color:#8e9599">╵</b>缺测</span><span><b style="color:#a95c27">┄</b>阈值</span></p>
-<label>证据时刻<input id="cursor" type="range" step="1"></label><p id="timeAxis" class="note"></p></section>
-<section class="panel"><h2>复盘条件</h2><form id="rules" class="controls">
+<section class="panel"><div class="panel-title"><h2>观测时序</h2><p class="note" id="coverage"></p></div><svg class="trace" id="trace" viewBox="0 0 720 122" preserveAspectRatio="none" role="img" aria-label="观测时序，可拖动下方滑块查看原始读数"></svg>
+<p class="legend"><span><b style="color:var(--aqua)">━</b>有效数值</span><span><b style="color:var(--gold)">●</b>达到阈值</span><span><b style="color:var(--missing)">╵</b>缺测</span><span><b style="color:var(--gold)">┄</b>阈值</span></p>
+<div class="axis"><label><output id="currentTime"></output><input aria-label="证据时刻" id="cursor" type="range" step="1"></label><p id="timeAxis" class="note"></p></div></section>
+<section class="panel controls-panel"><h2>复盘条件</h2><form id="rules" class="controls">
 <label>指标<select name="metric"><option value="vector_shear">矢量风切变</option><option value="wind_speed">水平风速</option></select></label>
 <label>高度 / 下层 m<input type="number" step="any" name="lower_m" list="heights" required></label>
 <label>上层 m<input type="number" step="any" name="upper_m" list="heights" required></label>
@@ -640,7 +593,8 @@ details h3 {
 <label>开始时分<input type="time" name="start_time"></label><label>结束时分<input type="time" name="end_time"></label>
 <button type="submit">重算</button><datalist id="heights"></datalist></form>
 <div class="actions"><label>更换 DBS 数据文件<input class="file" id="replace" type="file" accept=".json,application/json"></label>
-<button class="secondary" id="brief">下载值班简报</button></div><p id="status" role="status"></p></section>
+<button class="secondary" id="csv">逐时次 CSV</button>
+<button class="secondary" id="brief">下载值班简报</button><button class="secondary" id="print">打印复盘</button></div><p id="status" role="status"></p></section>
 <div class="columns"><section class="panel"><h2>连续事件</h2><div id="eventList"></div></section><section class="panel"><h2>原始读数</h2><div id="reading"></div></section></div>
 <details class="panel" id="checks"><summary>算法验算</summary><div class="actions"><button id="checkButton">重跑 5 项验算</button><span id="checkTotal" role="status"></span></div>
 <table><thead><tr><th>输入</th><th>预期</th><th>实算</th><th>结果</th></tr></thead><tbody id="checkRows"></tbody></table></details>
@@ -648,6 +602,9 @@ details h3 {
 <h3>当前应用绑定</h3><pre id="currentCode"></pre><h3>初始生成记录 · <span id="generation"></span></h3><pre id="originalCode"></pre></details></main>
 <script type="application/json" id="snapshot">${payload}</script><script>
 ${engineSource()}
+${compareRules.toString()}
+${sampleCsv.toString()}
+const labStyle = ${jsonScript(labStyle)};
 ${mountReport.toString()}
 const initial = JSON.parse(document.getElementById("snapshot").textContent);
 const initialSpec = ${jsonScript(spec)};

@@ -37,7 +37,7 @@ async function request(method, path, body, options = {}) {
     error.code = code || "api_error"; error.status = res.status;
     throw error;
   }
-  if (method !== "GET") markSaved();
+  if (method !== "GET" && !["/api/studio/compile", "/api/workflows/run", "/api/datasets/preview", "/api/settings/test-llm"].includes(path)) markSaved();
   return json.data;
 }
 
