@@ -41,6 +41,50 @@ def page_step(label, body):
 
 @unittest.skipUnless(ui.CHROME and ui.NODE, "需要 Chrome/Edge 与 Node")
 class StudioUiTest(unittest.TestCase):
+    def test_projector_replay_links_events_and_readings(self):
+        server = Server()
+        self.addCleanup(server.stop)
+        server.wait()
+        steps = [
+            {"label": "start", "nav": server.base + "/#/studio",
+             "wait_for": "document.querySelector('[data-testid=studio-example-shear]:enabled')", "timeout": 45000},
+            page_step("replay", """
+              item('example-shear').click();
+              await wait('v1', () => text('spec-version').startsWith('v1 ') && !item('compare').disabled);
+              item('replay').click();
+              const panel = document.querySelector('dialog.obs-replay[open]');
+              const find = name => panel.querySelector('[data-' + name + ']');
+              const key = name => panel.dispatchEvent(new KeyboardEvent('keydown', {key: name}));
+              await document.fonts.ready;
+              const view = selector => panel.querySelector(selector).getBoundingClientRect();
+              const fits = panel.clientHeight >= panel.scrollHeight && view('.obs-plot').bottom <
+                view('.obs-controls').top && view('.obs-legend').bottom < view('.obs-controls').top;
+              find('long').click();
+              const longest = [find('time').textContent, find('value').textContent, find('segment').textContent];
+              find('peak').click();
+              const peak = find('time').textContent;
+              key('PageDown');
+              const next = find('time').textContent;
+              key('ArrowRight');
+              find('back').click();
+              await wait('返回工坊并同步证据', () => !panel.isConnected && text('readout').includes('02:00'));
+              return {fits, longest, peak, next};
+            """),
+        ]
+        config = {"chrome": ui.CHROME, "port": ui.free_port(), "origin": server.base,
+                  "cookie": server.token, "mobile": {"width": 1280, "height": 720}, "steps": steps}
+        run = subprocess.run([ui.NODE, ui.RUNNER, json.dumps(config)], capture_output=True, timeout=120)
+        self.assertTrue(run.stdout, run.stderr.decode("utf-8", "replace"))
+        report = json.loads(run.stdout)
+        self.assertTrue(report["ok"], json.dumps(report, ensure_ascii=False, indent=2))
+        data = report["results"][-1]["value"]
+        self.assertTrue(data["fits"])
+        self.assertIn("04:20", data["longest"][0])
+        self.assertIn("0.02070", data["longest"][1])
+        self.assertIn("03:50–04:40", data["longest"][2])
+        self.assertIn("01:00", data["peak"])
+        self.assertIn("01:50", data["next"])
+
     def test_compare_and_restore_with_a_csv_export(self):
         server = Server()
         self.addCleanup(server.stop)

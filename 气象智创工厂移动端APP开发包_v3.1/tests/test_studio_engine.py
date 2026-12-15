@@ -29,6 +29,12 @@ class StudioEngineTest(unittest.TestCase):
                 {"label": "open", "nav": path.as_uri(), "wait": 350, "eval":
                  "({points:valid.textContent,hits:hits.textContent,events:count.textContent,"
                  "evidence:reading.innerText,source:originalCode.textContent,scope:scope.textContent})"},
+                {"label": "replay", "eval":
+                 "document.getElementById('replay').click();"
+                 "const panel=document.querySelector('dialog.obs-replay[open]');"
+                 "panel.querySelector('[data-long]').click();const segment=panel.querySelector('[data-segment]').textContent;"
+                 "const time=panel.querySelector('[data-time]').textContent;const fits=panel.scrollWidth<=innerWidth+1;"
+                 "panel.close();({segment,time,fits})"},
                 {"label": "select-event", "eval":
                  "document.querySelector('#eventList button').click();reading.querySelector('h3').textContent"},
                 {"label": "checks", "eval":
@@ -87,6 +93,9 @@ class StudioEngineTest(unittest.TestCase):
             self.assertEqual(data["open"]["points"], "144 / 144")
             self.assertEqual(data["open"]["hits"], "26")
             self.assertEqual(data["open"]["events"], "15")
+            self.assertIn("03:50–04:40", data["replay"]["segment"])
+            self.assertIn("04:20", data["replay"]["time"])
+            self.assertTrue(data["replay"]["fits"])
             self.assertIn("142 m", data["open"]["evidence"])
             self.assertEqual(data["open"]["source"], "风速 < 阈值")
             self.assertTrue(data["select-event"].startswith("2026-09-02 00:"))

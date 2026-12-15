@@ -12,6 +12,7 @@ import { compareRules, sampleCsv } from "../studio-lab.js";
 import { exportHtml } from "../studio-export.js";
 import { methodPanel } from "../studio-verification.js";
 import { windSurface } from "../studio-surface.js";
+import { replayObservations } from "../studio-replay.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 let uidSeed = 0;
@@ -508,7 +509,7 @@ export default {
     const params = (ctx && ctx.params) || {};
     const uid = `st${++uidSeed}`;
     let alive = true;
-    let surface, lab;
+    let surface, lab, replay;
     let loading = false;
     let samplePrompt = "";
     let resizeRaf = 0;
@@ -547,6 +548,7 @@ export default {
     return () => {
       alive = false;
       lab?.close();
+      replay?.close();
       surface?.dispose();
       cancelAnimationFrame(resizeRaf);
       if (resizeObs) resizeObs.disconnect();
@@ -740,6 +742,11 @@ export default {
         h("div", { class: "st-chart-head" }, [
           h("div", { class: "st-chart-head-text", id: `${uid}-chart-h` }, [R.chartTitle, R.provenance]),
           R.legend,
+          h("button", { type: "button", class: "btn st-replay", "data-testid": "studio-replay", onclick: () => {
+            if (S.busy || !S.an || replay?.open) return;
+            replay = replayObservations({ spec: S.spec, result: S.an.raw, name: S.dataset.name,
+              selected: S.selected, onSelect: i => { if (alive) select(i); } });
+          } }, "大屏回放"),
         ]),
         R.readout,
         R.chartHost,

@@ -1,5 +1,6 @@
 import { analyze, engineSource } from "./studio-engine.js";
 import { compareRules, sampleCsv, labStyle } from "./studio-lab.js";
+import { replayObservations, replayStyle } from "./studio-replay.js";
 
 function mountReport(run, verify, initialSpec, firstBundle, metadata) {
   const byId = id => document.getElementById(id);
@@ -334,6 +335,9 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
       }
     }
   }
+  byId("replay").onclick = () => replayObservations({
+    spec, result, name: datasetName, selected, onSelect: updateEvidence,
+  });
   byId("compare").onclick = () => compareRules({
     bundle, spec, result, run, name: datasetName, action: "应用试算",
     apply: (rule, next) => {
@@ -577,7 +581,7 @@ pre { background: var(--input); padding: 16px; border-radius: 9px; max-height: 3
   </g>
 </svg> 气象智创工厂 <small>OFFLINE &nbsp;/&nbsp; 离线复盘</small></div>
 <h1 id="title">风场观测复盘</h1><p id="dataset"></p><p id="scope"></p></div>
-<div class="actions"><button id="compare">对照实验</button><button class="secondary" id="reset">还原初始版本</button></div></header>
+<div class="actions"><button id="compare">对照实验</button><button class="secondary" id="replay">大屏回放</button><button class="secondary" id="reset">还原初始版本</button></div></header>
 <main><section class="metrics" aria-label="观测统计">
 <div class="metric"><small>有效 / 窗内时次</small><strong id="valid"></strong></div><div class="metric"><small>达阈时次</small><strong id="hits"></strong></div>
 <div class="metric"><small>连续事件</small><strong id="count"></strong></div><div class="metric"><small>窗内峰值</small><strong id="peak"></strong></div></section>
@@ -603,6 +607,8 @@ pre { background: var(--input); padding: 16px; border-radius: 9px; max-height: 3
 <script type="application/json" id="snapshot">${payload}</script><script>
 ${engineSource()}
 ${compareRules.toString()}
+${replayObservations.toString()}
+const replayStyle = ${jsonScript(replayStyle)};
 ${sampleCsv.toString()}
 const labStyle = ${jsonScript(labStyle)};
 ${mountReport.toString()}
