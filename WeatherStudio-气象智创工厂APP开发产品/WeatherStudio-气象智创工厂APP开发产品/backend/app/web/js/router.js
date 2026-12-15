@@ -43,7 +43,8 @@ export async function render() {
   }
   view.innerHTML = "";
   view.dataset.page = route.path;
-  document.title = `${route.title} · 气象工作台`;
+  window.scrollTo(0, 0);
+  document.title = `${route.title} · 气象智创工厂`;
 
   try {
     const cleanup = await route.page.mount(view, { params, route });
@@ -65,7 +66,10 @@ export async function render() {
   }
 
   document.querySelectorAll(".nav-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.path === route.path);
+    const active = btn.dataset.path === route.path;
+    btn.classList.toggle("active", active);
+    if (active) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
   });
   document.querySelectorAll(".bottom-btn").forEach((btn) => {
     const active = btn.id === "bottomMore"

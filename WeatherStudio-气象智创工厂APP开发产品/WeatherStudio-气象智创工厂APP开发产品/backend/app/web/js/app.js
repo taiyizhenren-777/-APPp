@@ -7,7 +7,7 @@ import { showAuth } from "./auth.js";
 import { state, setBootstrap, markSaved } from "./store.js";
 import { applyTheme, setUnit } from "./prefs.js";
 
-const GROUPS = ["看", "数据", "建", "系统"];
+const GROUPS = { 看: "观测", 数据: "数据", 建: "开发", 系统: "系统" };
 
 window.__APP__ = state;
 
@@ -26,7 +26,7 @@ if (NO_LAUNCH) {
 } else {
   const launch = document.getElementById("launchScreen");
   if (launch) {
-    const timer = setTimeout(dismissLaunch, 2150);
+    const timer = setTimeout(dismissLaunch, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 950);
     launch.addEventListener("click", () => {
       clearTimeout(timer);
       dismissLaunch();
@@ -40,17 +40,28 @@ function buildBottomNav() {
   bar.id = "bottomNav";
   bar.className = "bottom-nav";
   const icons = {
-    "/studio": "◇", "/home": "⌂", "/plan": "✓", "/cockpit": "◉", "/bizapp": "⚑",
-    "/docs": "⌑", "/search": "⌕", "/net": "↯", "/datasets": "▤", "/generate": "✦", "/components": "▦",
-    "/workflow": "⇄", "/preview": "▷", "/logs": "≡", "/settings": "⚙",
+    "/studio": "M4 20L14 10M4 16L8 20M17 3L18 6L21 7L18 8L17 11L16 8L13 7L16 6ZM6 4V10M3 7H9M18 15V21M15 18H21",
+    "/home": "M3 10L12 3L21 10V20H15V14H9V20H3Z",
+    "/cockpit": "M4 19A10 10 0 1 1 20 19ZM12 14L17 9M11 14A1 1 0 1 0 13 14A1 1 0 1 0 11 14",
+    "/datasets": "M4 6C4 2 20 2 20 6S4 10 4 6V18C4 22 20 22 20 18V6M4 12C4 16 20 16 20 12",
+    more: "M4 5H10V11H4ZM14 5H20V11H14ZM4 15H10V21H4ZM14 15H20V21H14Z",
   };
+  function glyph(id) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("d", icons[id]);
+    svg.append(path);
+    return svg;
+  }
   const primary = new Set(["/studio", "/home", "/cockpit", "/datasets"]);
   for (const route of ROUTES.filter(route => primary.has(route.path))) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "bottom-btn";
     button.dataset.path = route.path;
-    button.innerHTML = `<span>${icons[route.path] || "•"}</span>${route.title}`;
+    button.append(glyph(route.path), route.title);
     button.addEventListener("click", () => {
       location.hash = "#" + route.path;
     });
@@ -63,7 +74,7 @@ function buildBottomNav() {
     el("strong", { text: "更多页面" }), el("button", { class: "btn", text: "关闭", onclick: () => dialog.close() }),
   ]), el("nav", { "aria-label": "其他页面" }, links));
   const more = el("button", { type: "button", class: "bottom-btn", id: "bottomMore", "aria-haspopup": "dialog",
-    onclick: () => dialog.showModal() }, [el("span", { text: "···", "aria-hidden": "true" }), "更多"]);
+    onclick: () => dialog.showModal() }, [glyph("more"), "更多"]);
   bar.append(more);
   document.body.append(bar, dialog);
 }
@@ -71,26 +82,37 @@ function buildBottomNav() {
 function buildNav() {
   const nav = document.getElementById("nav");
   nav.innerHTML = "";
-  for (const group of GROUPS) {
-    const wrap = document.createElement("div");
-    wrap.className = "nav-group";
-    const label = document.createElement("span");
-    label.className = "nav-label";
-    label.textContent = group;
-    wrap.appendChild(label);
-    for (const route of ROUTES.filter((item) => item.group === group)) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "nav-btn";
-      btn.dataset.path = route.path;
-      btn.textContent = route.title;
-      btn.addEventListener("click", () => {
+  const primary = ["/studio", "/cockpit", "/datasets", "/components", "/workflow"];
+  const other = el("details", { class: "nav-more" });
+  const menu = el("div", { class: "route-menu" });
+  const trigger = el("summary", { text: "更多" });
+  function link(route) {
+    return el("button", {
+      type: "button", class: "nav-btn", "data-path": route.path, text: route.title,
+      onclick: () => {
+        other.open = false;
         location.hash = "#" + route.path;
-      });
-      wrap.appendChild(btn);
-    }
-    nav.appendChild(wrap);
+      },
+    });
   }
+  for (const path of primary) nav.append(link(ROUTES.find(r => r.path === path)));
+  for (const [key, title] of Object.entries(GROUPS)) {
+    const items = ROUTES.filter(route => route.group === key && !primary.includes(route.path));
+    menu.append(el("div", { class: "nav-group" }, [
+      el("strong", { class: "nav-label", text: title }), ...items.map(link),
+    ]));
+  }
+  other.append(trigger, menu);
+  nav.append(other);
+  document.addEventListener("pointerdown", event => {
+    if (!other.contains(event.target)) other.open = false;
+  });
+  other.addEventListener("keydown", event => {
+    if (event.key === "Escape") { other.open = false; trigger.focus(); }
+  });
+  other.addEventListener("focusout", event => {
+    if (!other.contains(event.relatedTarget)) other.open = false;
+  });
 }
 
 function applyBootstrap() {
@@ -177,18 +199,18 @@ async function refreshBootstrap() {
     if (versionNode) versionNode.textContent = "v" + ((state.bootstrap?.app?.version) || "?");
     const netChip = document.getElementById("btnNet");
     if (netChip) {
-      netChip.textContent = netOn ? (llm.ready ? "联网 · AI 在线" : "联网可用") : "联网关闭";
+      netChip.textContent = netOn ? (llm.ready ? "已配置 AI" : "联网已启用") : "联网关闭";
       netChip.title = netOn ? "点击打开联网中心" : "联网开关已关闭，点击开启";
     }
     if (node) {
       if (llm.ready && netOn) {
-        node.textContent = "在线";
+        node.textContent = "已配置 AI";
         node.className = "ok";
       } else if (llm.ready) {
-        node.textContent = "AI 在线 · 联网关闭";
+        node.textContent = "已配置 AI · 联网关闭";
         node.className = "warn";
       } else if (netOn) {
-        node.textContent = "联网可用 · AI 未配置";
+        node.textContent = "联网已启用 · AI 未配置";
         node.className = "warn";
       } else {
         node.textContent = "离线";
@@ -243,10 +265,7 @@ async function startApp(user) {
   setUnit(state.bootstrap?.settings?.units || "ms");
   document.body.classList.remove("auth-mode");
   document.getElementById("authScreen")?.remove();
-  if (!location.hash || location.hash.startsWith("#/studio") ||
-      window.matchMedia("(max-width: 900px)").matches) {
-    document.getElementById("assistant")?.classList.add("collapsed");
-  }
+  document.getElementById("assistant")?.classList.add("collapsed");
   buildNav();
   buildBottomNav();
   bindShell();

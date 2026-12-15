@@ -36,7 +36,7 @@ _pg_pool: "queue.LifoQueue" = queue.LifoQueue(maxsize=8)
 
 DEFAULT_SETTINGS = {
     "app_name": "气象工作台",
-    "app_version": "3.1.0",
+    "app_version": "3.3.0",
     "current_dataset": "",
     "llm_backend": "custom",
     "llm_endpoint": "https://api.deepseek.com/v1/chat/completions",

@@ -38,7 +38,7 @@ function nearestIndex(values, target) {
 export default {
   title: "驾驶舱",
   async mount(root, ctx) {
-    const page = el("div", { class: "page" });
+    const page = el("div", { class: "page cockpit" });
     root.appendChild(page);
 
     const ui = {

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -38,7 +39,7 @@ class MainActivity : AppCompatActivity() {
     private var listenerInstalled = false
     private var upload: ValueCallback<Array<Uri>>? = null
     private var uploadVersion = 0L
-    private data class Save(val html: String, val reply: JavaScriptReplyProxy, val version: Long)
+    private data class Save(val content: String, val reply: JavaScriptReplyProxy, val version: Long)
     private var save: Save? = null
 
     private val chooseFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -51,7 +52,11 @@ class MainActivity : AppCompatActivity() {
         upload = null
     }
 
-    private val createFile = registerForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri ->
+    private val saveHtml = documentWriter("text/html")
+    private val saveCsv = documentWriter("text/csv")
+    private val saveJson = documentWriter("application/json")
+
+    private fun documentWriter(mime: String) = registerForActivityResult(ActivityResultContracts.CreateDocument(mime)) { uri ->
         val request = save ?: return@registerForActivityResult
         if (uri == null || request.version != pageVersion) {
             finishSave(request, null, null)
@@ -60,7 +65,7 @@ class MainActivity : AppCompatActivity() {
         io.execute {
             val error = runCatching {
                 val stream = contentResolver.openOutputStream(uri, "wt") ?: error("无法打开目标文件")
-                stream.use { it.write(request.html.toByteArray(Charsets.UTF_8)) }
+                stream.use { it.write(request.content.toByteArray(Charsets.UTF_8)) }
             }.exceptionOrNull()
             runOnUiThread { finishSave(request, uri, error?.message) }
         }
@@ -78,6 +83,12 @@ class MainActivity : AppCompatActivity() {
         }
         ui.etServerUrl.setText(prefs.getString("server_url", ""))
         ui.btnConnect.setOnClickListener { connect() }
+        ui.etServerUrl.setOnEditorActionListener { _, action, _ ->
+            if (action != EditorInfo.IME_ACTION_GO) false else {
+                if (ui.btnConnect.isEnabled) connect()
+                true
+            }
+        }
         ui.webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -137,6 +148,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun connect() {
+        ui.etServerUrl.error = null
         val typed = ui.etServerUrl.text.toString().trim()
         val target = serverOrigin(if ("://" in typed) typed else "http://$typed")
         if (target == null) { ui.etServerUrl.error = "请输入有效的 HTTP 或 HTTPS 服务地址"; return }
@@ -188,16 +200,21 @@ class MainActivity : AppCompatActivity() {
         fun reject(reason: String) = reply.postMessage(JSONObject().put("error", reason).toString())
         if (save != null) { reject("正在选择或写入另一个文件"); return }
         val options = runCatching { JSONObject(message) }.getOrNull()
-        val html = options?.optString("content").orEmpty()
+        val content = options?.optString("content").orEmpty()
         val name = options?.optString("filename").orEmpty()
-        if (options?.optString("mime") != "text/html" || !name.endsWith(".html", true) ||
-            name.length > 160 || name.any { it == '/' || it == '\\' || it.code < 32 } ||
-            html.isEmpty() || html.toByteArray(Charsets.UTF_8).size > 16 * 1024 * 1024) {
-            reject("请选择 16 MB 以内的 HTML 应用文件"); return
+        val writer = when (options?.optString("mime")) {
+            "text/html" -> saveHtml.takeIf { name.endsWith(".html", true) }
+            "text/csv" -> saveCsv.takeIf { name.endsWith(".csv", true) }
+            "application/json" -> saveJson.takeIf { name.endsWith(".json", true) }
+            else -> null
         }
-        val request = Save(html, reply, pageVersion)
+        if (writer == null || name.length > 160 || name.any { it == '/' || it == '\\' || it.code < 32 } ||
+            content.isEmpty() || content.toByteArray(Charsets.UTF_8).size > 16 * 1024 * 1024) {
+            reject("仅支持 16 MB 以内、扩展名匹配的 HTML、CSV 或 JSON 文件"); return
+        }
+        val request = Save(content, reply, pageVersion)
         save = request
-        try { createFile.launch(name) }
+        try { writer.launch(name) }
         catch (_: ActivityNotFoundException) { finishSave(request, null, "设备没有提供文件保存器") }
     }
 
@@ -244,7 +261,7 @@ class MainActivity : AppCompatActivity() {
                 if (response.error) p.reject(new Error(response.error)); else p.resolve(response.result);
               };
               window.WeatherShell = { saveFile(options) {
-                if (pending) return Promise.reject(new Error('正在保存另一个应用'));
+                if (pending) return Promise.reject(new Error('正在保存另一个文件'));
                 return new Promise((resolve,reject) => {
                   pending = { resolve,reject };
                   try { WeatherDocument.postMessage(JSON.stringify(options)); }

@@ -5,7 +5,7 @@ export const WIND_UNITS = [
 ];
 
 export const THEMES = [
-  { id: "dark", label: "雷达绿（默认）" },
+  { id: "dark", label: "极夜青（默认）" },
   { id: "blue", label: "深海蓝" },
   { id: "amber", label: "琥珀" },
 ];

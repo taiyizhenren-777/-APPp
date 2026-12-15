@@ -37,7 +37,7 @@ def is_missing(value, extra_tokens=None) -> bool:
         number = float(value)
     except (TypeError, ValueError):
         return True
-    return math.isnan(number) or number in MISSING_VALUES or number <= -999
+    return not math.isfinite(number) or number in MISSING_VALUES or number <= -999
 
 
 def to_number(value):

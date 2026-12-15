@@ -5,6 +5,8 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
+from datetime import datetime
 import os
 import re
 
@@ -54,8 +56,7 @@ def read_rows(path: str, limit=None):
             rows = rows[: limit + 1]
         return rows, "xlsx", ""
     if ext == ".json":
-        with open(path, "r", encoding="utf-8-sig") as fh:
-            obj = json.load(fh)
+        obj = _load_json(path)
         rows, _headers = _json_rows(obj)
         if limit:
             rows = rows[: limit + 1]
@@ -73,6 +74,14 @@ def read_rows(path: str, limit=None):
     return _clean_rows(rows), encoding, delimiter
 
 
+def _load_json(path):
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            return json.load(fh, parse_constant=lambda v: None)
+    except (ValueError, RecursionError) as exc:
+        raise ParseError("请使用有效的 UTF-8 JSON 文件") from exc
+
+
 def _json_rows(obj):
     if isinstance(obj, list):
         if not obj:
@@ -80,6 +89,8 @@ def _json_rows(obj):
         if isinstance(obj[0], dict):
             headers = []
             for item in obj:
+                if not isinstance(item, dict):
+                    raise ParseError("JSON 表格每行应为对象")
                 for key in item.keys():
                     if key not in headers:
                         headers.append(key)
@@ -91,6 +102,9 @@ def _json_rows(obj):
         return _clean_rows(rows), ["value"]
     if isinstance(obj, dict):
         if "headers" in obj and "rows" in obj:
+            if not isinstance(obj["headers"], list) or not isinstance(obj["rows"], list) or not all(
+                    isinstance(r, list) for r in obj["rows"]):
+                raise ParseError("JSON 表头和行应为数组")
             rows = [list(obj["headers"])] + [list(r) for r in obj["rows"]]
             return _clean_rows(rows), list(obj["headers"])
         raise ParseError("JSON 需为对象数组，或 {headers, rows} 结构，或规范化数据集")
@@ -164,6 +178,19 @@ def suggest(headers, rows):
     if time_col is None:
         return {"kind": "series", "mapping": {"time_col": 0}}
 
+    # Long profiles must bind direction separately. Never infer direction from speed.
+    fields = [re.split(r"[(（\[]", h)[0].strip().replace(" ", "_") for h in lowered]
+    def column(names):
+        return next((headers[i] for i, key in enumerate(fields) if key in names), None)
+    height = column({"高度", "海拔", "离地高度", "height", "height_m", "altitude", "z"})
+    wind = column({"水平风速", "风速", "wind", "wind_speed", "windspeed", "speed", "ws", "wind_speed_ms"})
+    direction = column({"水平风向", "风向", "dir", "direction", "wind_direction", "wind_dir", "wd", "wind_direction_deg"})
+    if height and wind:
+        mapping = {"time_col": headers[time_col], "height_col": height, "value_col": wind}
+        if direction:
+            mapping["direction_col"] = direction
+        return {"kind": "dbs_long", "mapping": mapping}
+
     heights = []
     try:
         for index in range(len(headers)):
@@ -182,14 +209,30 @@ def suggest(headers, rows):
 
 
 def preview_file(path: str) -> dict:
-    rows, encoding, delimiter = read_rows(path, limit=12)
+    if path.lower().endswith(".json"):
+        obj = _load_json(path)
+        if isinstance(obj, dict) and obj.get("kind") == "dbs":
+            data = _profile_json(obj)
+            heights = data["heights"]
+            return {
+                "filename": os.path.basename(path), "size": os.path.getsize(path),
+                "encoding": "DBS JSON", "delimiter": "JSON", "total_rows": len(data["times"]),
+                "headers": ["时间"] + [f"{h:g} m" for h in heights],
+                "sample": [[t, *r[:14]] for t, r in zip(data["times"][:5], data["metrics"]["wind"])],
+                "suggested": {"kind": "dbs_json", "mapping": {}},
+                "metrics": list(data["metrics"]), "synthetic": bool(data["meta"].get("synthetic")),
+            }
+        rows, _ = _json_rows(obj)
+        encoding, delimiter = "json", "JSON"
+    else:
+        rows, encoding, delimiter = read_rows(path, limit=12)
     if not rows:
         raise ParseError("文件没有可读取的内容")
     headers = rows[0]
     sample = rows[1:7]
     size = os.path.getsize(path)
-    total = -1
-    if size < 8 * 1024 * 1024:
+    total = len(rows) - 1 if encoding == "json" else -1
+    if encoding != "json" and size < 8 * 1024 * 1024:
         total = max(0, len(read_rows(path)[0]) - 1)
     suggestion = suggest(headers, sample)
     return {
@@ -252,42 +295,111 @@ def parse_dbs_wide(rows, mapping):
     return payload
 
 
+def _profile_time(value):
+    stamp = P.parse_time(value)
+    try:
+        return datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S").strftime("%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError) as exc:
+        raise ParseError(f"无法解析廓线时间 {str(value)[:40]}，请提供完整日期和时刻") from exc
+
+
+def _profile_height(value):
+    try:
+        h = float(value)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ParseError("高度应为以米为单位的数值") from exc
+    if isinstance(value, bool) or not math.isfinite(h) or h < 0:
+        raise ParseError("离地高度应为非负有限数")
+    return h
+
+
+def _profile_json(obj):
+    times, heights, metrics = (obj.get(k) for k in ("times", "heights", "metrics"))
+    if (not isinstance(times, list) or not times or not isinstance(heights, list) or not heights
+            or not isinstance(metrics, dict) or "wind" not in metrics):
+        raise ParseError("DBS JSON 需要 times、heights 和 metrics.wind 矩阵")
+    if not all(isinstance(t, str) for t in times):
+        raise ParseError("廓线时间必须为日期时间字符串")
+    times = [_profile_time(t) for t in times]
+    heights = [_profile_height(h) for h in heights]
+    for axis, name in ((times, "时间"), (heights, "高度")):
+        if any(a >= b for a, b in zip(axis, axis[1:])):
+            raise ParseError(name + "需要严格递增，不能有重复项")
+    for key, matrix in metrics.items():
+        if (not isinstance(matrix, list) or len(matrix) != len(times)
+                or any(not isinstance(row, list) or len(row) != len(heights) for row in matrix)):
+            raise ParseError(f"指标 {key} 的矩阵尺寸应为 {len(times)} × {len(heights)}")
+        for row in matrix:
+            for i, value in enumerate(row):
+                if isinstance(value, (dict, list, bool)):
+                    raise ParseError(f"指标 {key} 含有非数值单元格")
+                row[i] = P.to_number(value)
+    meta = obj.get("meta") or {}
+    if not isinstance(meta, dict):
+        raise ParseError("meta 应为对象")
+    data = {"schema": 1, "kind": "dbs", "layout": "dbs_json", "origin": "import",
+            "date": times[0][:10], "times": times, "heights": heights, "metrics": metrics,
+            "meta": dict(meta, source="import"), "series": {}, "obtainRates": []}
+    stats = data["stats"] = P.compute_stats(data)
+    step = obj.get("step_sec")
+    if step is not None:
+        if type(step) not in (int, float) or step < 0 or not math.isfinite(step):
+            raise ParseError("采样间隔应为非负秒数")
+        if step:
+            stats["step_sec"] = step
+    data["step_sec"] = stats["step_sec"]
+    return data
+
+
 def parse_dbs_long(rows, mapping):
     headers = rows[0]
-    data = rows[1:]
     time_idx = col_index(headers, mapping.get("time_col", 0), "时间")
     height_idx = col_index(headers, mapping.get("height_col", 1), "高度")
     value_idx = col_index(headers, mapping.get("value_col", 2), "数值")
-
+    metric = str(mapping.get("metric") or "wind")
+    columns = {metric: value_idx}
+    if mapping.get("direction_col") not in (None, ""):
+        if metric != "wind":
+            raise ParseError("风向列需要与风速列配对")
+        columns["dir"] = col_index(headers, mapping["direction_col"], "风向")
+    indices = [time_idx, height_idx, *columns.values()]
+    if len(set(indices)) != len(indices):
+        raise ParseError("时间、高度、风速和风向需要分别指定列")
+    for i, units, expected in [(height_idx, {"m", "米"}, "米"),
+                               (value_idx, {"m/s", "米/秒", "米每秒", "m·s⁻¹"}, "m/s"),
+                               (columns.get("dir"), {"deg", "°", "度", "degrees"}, "度")]:
+        if i is None or (i == value_idx and metric != "wind"):
+            continue
+        unit = re.search(r"[(（\[](.+?)[)）\]]", headers[i])
+        if unit and unit[1].lower().replace(" ", "") not in units:
+            raise ParseError(f"{headers[i]} 的单位不符，请先转换为{expected}")
     pivot = {}
-    for row in data:
-        if len(row) <= max(time_idx, height_idx, value_idx):
-            continue
-        time_value = P.parse_time(row[time_idx])
-        try:
-            height_value = float(row[height_idx])
-        except ValueError:
-            continue
-        pivot.setdefault(time_value, {})[height_value] = P.to_number(row[value_idx])
+    for idx, row in enumerate(rows[1:], 2):
+        if len(row) <= max(time_idx, height_idx):
+            raise ParseError(f"第 {idx} 行缺少时间或高度")
+        stamp = _profile_time(row[time_idx])
+        height = _profile_height(row[height_idx])
+        at_time = pivot.setdefault(stamp, {})
+        if height in at_time:
+            raise ParseError(f"第 {idx} 行重复观测 {stamp}、{height:g} m，请先去重")
+        at_time[height] = row
     if not pivot:
         raise ParseError("没有解析出有效的数据行")
-    times = sorted(pivot.keys(), key=P.time_key)
-    heights = sorted({height for values in pivot.values() for height in values})
-    matrix = [[pivot.get(time, {}).get(height, 999.0) for height in heights] for time in times]
-    metric = str(mapping.get("metric") or "wind")
-    payload = {
-        "schema": 1,
-        "kind": "dbs",
-        "layout": "long",
-        "times": times,
-        "heights": heights,
-        "metrics": {metric: matrix},
-        "series": {},
-        "obtainRates": [],
-        "meta": {"synthetic": False, "source": "import", "metric": metric},
-    }
-    payload["stats"] = P.compute_stats(payload)
-    return payload
+    times = sorted(pivot)
+    heights = sorted({h for values in pivot.values() for h in values})
+    # Sparse long tables expand into dense time × height matrices.
+    if len(times) * len(heights) * len(columns) > 10_000_000:
+        raise ParseError("展开后超过一千万个数据单元，请分段导入或核对高度列")
+    def sample(row, column):
+        return P.to_number(row[column]) if row and column < len(row) else 999.0
+    metrics = {name: [[sample(pivot[t].get(h), col) for h in heights] for t in times]
+               for name, col in columns.items()}
+    data = {"schema": 1, "kind": "dbs", "layout": "long", "times": times, "heights": heights,
+            "metrics": metrics, "series": {}, "obtainRates": [],
+            "meta": {"synthetic": False, "source": "import", "metric": metric}}
+    data["stats"] = P.compute_stats(data)
+    data["step_sec"] = data["stats"]["step_sec"]
+    return data
 
 
 def parse_scan(rows, mapping):
@@ -375,9 +487,10 @@ def parse_file(path: str, kind: str, mapping: dict | None = None) -> dict:
     mapping = mapping or {}
     ext = os.path.splitext(path)[1].lower()
     if ext == ".json":
-        with open(path, "r", encoding="utf-8-sig") as fh:
-            obj = json.load(fh)
-        if isinstance(obj, dict) and obj.get("kind") in ("dbs", "scan", "series") and "metrics" in obj:
+        obj = _load_json(path)
+        if isinstance(obj, dict) and obj.get("kind") == "dbs":
+            return _profile_json(obj)
+        if isinstance(obj, dict) and obj.get("kind") in ("scan", "series") and "metrics" in obj:
             if "stats" not in obj:
                 obj["stats"] = P.compute_stats(obj)
             return obj

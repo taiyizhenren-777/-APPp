@@ -10,7 +10,7 @@ import re
 import threading
 import time
 import traceback
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import agent
 import auth
@@ -33,7 +33,7 @@ import payload as P
 import plans
 import keystore
 
-VERSION = "3.1.0"
+VERSION = "3.3.0"
 MAX_UPLOAD = 200 * 1024 * 1024
 
 RUNTIME = {"port": 0}
@@ -360,7 +360,7 @@ def h_bootstrap(match, query, body, headers):
 
 
 def h_settings_get(match, query, body, headers):
-    return 200, ok({"settings": db.get_settings(), "llm": llm_public()})
+    return 200, ok({"settings": dict(db.get_settings(), app_version=VERSION), "llm": llm_public()})
 
 
 def llm_public() -> dict:
@@ -368,7 +368,7 @@ def llm_public() -> dict:
     provider = settings.get("llm_provider", "deepseek")
     endpoint = settings.get("llm_endpoint", "")
     model = settings.get("llm_model", "")
-    has_key = bool(keystore.api_key())
+    has_key = bool(keystore.api_key(settings))
     ready, reason = agent.llm_ready()
     resolved = llm.normalize_endpoint(endpoint, provider)
     network = {
@@ -389,12 +389,28 @@ def llm_public() -> dict:
         "resolved_endpoint": resolved,
         "model": model,
         "has_key": has_key,
-        "masked_key": keystore.mask_key(),
+        "masked_key": keystore.mask_key(settings),
         "ready": ready,
         "reason": reason,
         "network": network,
         "network_any": any(network.values()),
     }
+
+
+def _llm_endpoint(raw):
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if "://" not in text:
+        text = "https://" + text
+    try:
+        parsed = urlsplit(text)
+        if (parsed.scheme in ("http", "https") and parsed.hostname and parsed.port != 0
+                and parsed.username is None and not any(c.isspace() for c in text)):
+            return text
+    except ValueError:
+        pass
+    raise ApiError(400, "bad_endpoint", "模型接口地址无效。请填写 HTTP 或 HTTPS 服务地址，密钥请单独填写。")
 
 
 def h_llm_settings(match, query, body, headers):
@@ -411,21 +427,21 @@ def h_llm_settings(match, query, body, headers):
             raise ApiError(400, "bad_provider", "未知的服务商：%s" % provider)
         values["llm_provider"] = provider
     if "endpoint" in request:
-        endpoint = str(request.get("endpoint") or "").strip()
-        if endpoint and not endpoint.lower().startswith(("http://", "https://")):
-            endpoint = "https://" + endpoint
-        values["llm_endpoint"] = endpoint
+        values["llm_endpoint"] = _llm_endpoint(request.get("endpoint"))
     if "model" in request:
         model = str(request.get("model") or "").strip()
         if len(model) > 80:
             raise ApiError(400, "bad_model", "模型名过长")
         values["llm_model"] = model
+    current = db.get_settings()
     if values:
+        if "llm_endpoint" in values or "llm_provider" in values:
+            keystore.bind_legacy_key(current)
         db.set_settings(values)
     if "key" in request:
         key = llm.normalize_key(str(request.get("key") or ""))
         if key:
-            keystore.save({"api_key": key})
+            keystore.save({"api_key": key}, settings=dict(current, **values))
         else:
             keystore.clear()
     db.log("INFO", "settings", "更新 AI 配置", "ok", 0,
@@ -491,6 +507,8 @@ def h_settings_put(match, query, body, headers):
         if key not in ALLOWED_SETTINGS:
             continue
         text = str(value)
+        if key == "llm_endpoint":
+            text = _llm_endpoint(text)
         if key in ("net_weather", "net_literature", "net_datasource", "net_search") and text not in ("0", "1"):
             raise ApiError(400, "bad_value", "%s 只能是 0 或 1" % key)
         if key == "backup_keep":
@@ -499,6 +517,8 @@ def h_settings_put(match, query, body, headers):
         values[key] = text
     if not values:
         raise ApiError(400, "nothing_to_update", "没有可更新的设置项")
+    if "llm_endpoint" in values:
+        keystore.bind_legacy_key(db.get_settings())
     db.set_settings(values)
     db.log("INFO", "settings", "更新设置", "ok", 0, ",".join(sorted(values)))
     return 200, ok({"settings": db.get_settings()})
@@ -619,7 +639,7 @@ def h_dataset_import(match, query, body, headers):
     upload_id = str(request.get("upload_id") or "")
     kind = str(request.get("kind") or "")
     mapping = request.get("mapping") or {}
-    if kind not in ("dbs_wide", "dbs_long", "scan", "series"):
+    if kind not in ("dbs_wide", "dbs_long", "dbs_json", "scan", "series"):
         raise ApiError(400, "bad_kind", "请选择数据格式")
     if not isinstance(mapping, dict):
         raise ApiError(400, "bad_mapping", "列映射格式不正确")
@@ -1001,7 +1021,11 @@ def h_studio_compile(match, query, body, headers):
     except (OSError, ValueError) as exc:
         raise ApiError(422, "dataset_unavailable", "数据文件无法读取，请重新导入。") from exc
     try:
-        result = studio.compile_app(request.get("prompt"), bundle, request.get("previous"))
+        if "parameters" in request:
+            result = studio.retune(bundle, request.get("previous"), request["parameters"])
+        else:
+            result = studio.compile_app(request.get("prompt"), bundle, request.get("previous"),
+                                        local_only=request.get("local_only") is True)
     except studio.CompileError as exc:
         raise ApiError(422, exc.code, str(exc)) from exc
     except ValueError as exc:
