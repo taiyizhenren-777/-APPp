@@ -114,3 +114,52 @@ class ProfileImportTest(unittest.TestCase):
             file.write_text(json.dumps(dict(base, **changes)), encoding="utf8")
             with self.assertRaises(parsers.ParseError):
                 parsers.preview_file(str(file))
+
+class WorkflowDataTest(unittest.TestCase):
+    def setUp(self):
+        import generate
+        self.engine = generate
+        self.data = {"kind": "dbs", "heights": [127, 142, 156], "times": ["09:00", "09:10"],
+                     "metrics": {"wind": [[0, 5, 10], [999, 7, 12]], "dir": [[0, 180, 200], [999, 90, 300]]}}
+        self.graph = {"nodes": [
+            {"id": "a", "component": "dbs-csv-reader"},
+            {"id": "b", "component": "radar-data-qc", "params": {"max_height_m": 142}},
+            {"id": "c", "component": "weather-risk-index", "params": {"threshold": 8}},
+            {"id": "d", "component": "weather-risk-index", "params": {"threshold": 8}},
+        ], "edges": [{"from": "a", "to": "b"}, {"from": "b", "to": "c"}, {"from": "a", "to": "d"}]}
+
+    def run_graph(self):
+        with patch.object(self.engine.datasets, "current", return_value={"id": "demo", "name": "test"}), \
+                patch.object(self.engine.datasets, "load_payload", return_value=self.data):
+            return self.engine.run_workflow(self.graph)["outputs"]
+
+    def test_independent_branches(self):
+        original = json.dumps(self.data)
+        output = self.run_graph()
+        self.assertEqual(output["b"]["result"]["missing_rate"], .25)
+        self.assertEqual(output["c"]["height_range_m"], [127, 142])
+        self.assertEqual(output["c"]["upstream"], ["b"])
+        self.assertEqual(output["c"]["result"]["hits"], 0)
+        self.assertEqual(output["d"]["result"]["hits"], 2)
+        self.assertEqual(json.dumps(self.data), original)
+        self.graph["nodes"][1]["params"]["max_height_m"] = 156
+        self.assertEqual(self.run_graph()["c"]["result"]["hits"], 2)
+
+    def test_incompatible_joins_and_empty_layer_crops(self):
+        self.graph["edges"].append({"from": "d", "to": "c"})
+        with self.assertRaisesRegex(ValueError, "不同的高度"):
+            self.run_graph()
+        self.graph["nodes"][1]["params"]["max_height_m"] = 20
+        with self.assertRaisesRegex(ValueError, "没有观测层"):
+            self.run_graph()
+
+    def test_real_component_values(self):
+        self.graph["nodes"][1]["params"]["min_height_m"] = 142
+        node = self.graph["nodes"][2]
+        node["component"] = "wind-power-port-dispatch"
+        self.assertAlmostEqual(self.run_graph()["c"]["result"]["mean_power_density_w_m2"], 143.325)
+        node["component"] = "turbulence-gust-analyzer"
+        self.assertEqual(self.run_graph()["c"]["result"]["population_std_ms"], 1)
+        node["component"] = "wind-field-3d-inversion"
+        r = self.run_graph()["c"]["result"]
+        self.assertEqual((r["height_m"], r["u_ms"], r["v_ms"], r["w_ms"]), (142, -7, 0, None))
