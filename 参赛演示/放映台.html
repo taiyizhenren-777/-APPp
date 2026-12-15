@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>风的切面 · 气象智创工厂</title>
+<link rel="icon" href="../气象智创工厂移动端APP开发包_v3.1/app/web/icons/mark.svg">
+<style>
+  :root { --ink:#eff7ff; --sub:#afc5db; --mint:#7ff4e2; --line:#bfdef332; --amber:#ffcb87; }
+  * { box-sizing:border-box }
+  body { margin:0; background:#030e1e; color:var(--ink); font:16px/1.55 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif }
+  a,button,label { color:inherit; text-decoration:none; cursor:pointer; -webkit-tap-highlight-color:transparent }
+  button { background:none; border:none; padding:0; font:inherit }
+  :focus-visible { outline:3px solid var(--amber); outline-offset:5px }
+  svg, img { display:block }
+  h1,h2,h3,p { margin:0 }
+  .inner { width:min(88%,1600px); margin:auto }
+  .mast { position:relative; isolation:isolate; background:#071729 }
+  .mast:before { position:absolute; inset:0; content:""; z-index:-1;
+    background:linear-gradient(180deg,#011024a8,transparent 23%,transparent 71%,#030e1e),
+               linear-gradient(90deg,transparent 24%,#00112623 48%,#031124c4 76%,#021124f0),
+               url("../气象智创工厂移动端APP开发包_v3.1/app/web/icons/station.webp") 24% 56% / cover }
+  .top,.brand,.links,.actions,.opts,.footer,.menu a,.meta { display:flex; align-items:center }
+  .top { justify-content:space-between; padding:clamp(18px,3.5vh,44px) 0 15px; gap:20px }
+  .brand { font-size:clamp(19px,1.4vw,26px); font-weight:650; letter-spacing:.05em; text-shadow:0 2px 14px #001126; gap:12px }
+  .brand img { width:clamp(31px,2.6vw,48px); height:auto }
+  .links { gap:clamp(20px,2.1vw,36px); font-size:15px }
+  .links a,.links button { padding:7px 0; white-space:nowrap }
+  .links a:hover,.links button:hover,.footer a:hover { color:var(--mint) }
+  .links a { text-underline-offset:6px; text-decoration-line:underline; text-decoration-color:#9fcade9e }
+  .hero { min-height:clamp(380px,55svh,760px); display:flex; align-items:center; justify-content:flex-end; padding:28px 0 clamp(28px,6vh,78px) }
+  .words { width:47%; padding-left:1.2%; text-shadow:0 1px 14px #05122a }
+  .kicker,.mono { font-family:Consolas,"SFMono-Regular",monospace; font-weight:500; font-variant-numeric:tabular-nums }
+  .kicker { color:var(--mint); letter-spacing:.27em; font-size:clamp(12px,.98vw,18px); display:flex; gap:16px; align-items:center }
+  .kicker:before { content:""; display:block; width:36px; height:2px; background:currentColor }
+  h1 { font-size:clamp(70px,6.7vw,130px); font-weight:700; letter-spacing:.07em; margin:clamp(12px,1.25vw,23px) 0 14px; line-height:1.15 }
+  .words p { font-size:clamp(16px,1.39vw,26px); color:#daeafe; letter-spacing:.045em; line-height:1.8 }
+  .words p span { display:block }
+  .actions { gap:14px; margin:clamp(22px,3.9vh,50px) 0 18px; flex-wrap:wrap }
+  .play { border-radius:11px; display:flex; align-items:center; justify-content:center; gap:12px;
+    background:#09213cb5; border:1px solid #bce7ff80; padding:0 clamp(14px,1.6vw,30px);
+    height:clamp(54px,4.3vw,74px); font-weight:700; font-size:clamp(16px,1.2vw,22px) }
+  .play b { font-size:.9em; font-weight:500; opacity:.84 }
+  .play svg { width:1em; fill:currentColor }
+  .play:hover { border-color:var(--mint); background:#123552 }
+  .play:first-child { color:#002129; background:var(--mint); border-color:transparent; box-shadow:0 9px 32px #24e7cd27 }
+  .play:first-child:hover { background:#b4fff2 }
+  .opts { color:#bfd3e8; gap:20px; flex-wrap:wrap; font-size:14px }
+  .opts label { display:flex; align-items:center; gap:8px; min-height:31px }
+  input { margin:0; accent-color:var(--mint); width:16px; height:16px }
+  .content { display:grid; grid-template-columns:1.1fr 1fr; gap:clamp(32px,6vw,105px); align-items:stretch; padding-top:16px }
+  .trace { min-width:0; display:flex; flex-direction:column }
+  .meta { justify-content:space-between; gap:10px; font-size:14px; color:var(--sub) }
+  h2 { font-size:clamp(19px,1.45vw,27px); letter-spacing:.04em; font-weight:600; color:var(--ink); line-height:1.4 }
+  .trace svg { overflow:visible; flex-grow:1; width:100%; min-height:80px; height:clamp(78px,10vh,160px); margin:15px 0 12px; cursor:crosshair; touch-action:pan-y }
+  .trace output { color:var(--mint); white-space:nowrap; font-size:clamp(15px,1.19vw,24px) }
+  .trace .meta:last-child { font-size:clamp(12px,1vw,18px); letter-spacing:.02em }
+  .description { color:var(--sub); font-size:clamp(13px,1.06vw,20px) }
+  .description i { font-style:normal; color:var(--amber) }
+  .menu { display:grid; border-top:1px solid var(--line); grid-template-rows:1fr 1fr }
+  .menu a { gap:clamp(14px,1.5vw,28px); padding:clamp(12px,1.9vh,25px) 5px; border-bottom:1px solid var(--line) }
+  .menu a svg { stroke:currentColor; fill:none; stroke-width:1.6; width:clamp(28px,2.7vw,50px); flex-shrink:0; color:var(--mint) }
+  .menu .description { display:block; margin-top:5px; text-wrap:balance }
+  .menu a:after { content:"↗"; font-size:24px; color:var(--mint); margin-left:auto; padding:0 3px 0 5px }
+  .menu a:hover h2 { color:var(--mint) }
+  .footer { padding:clamp(24px,4.3vh,60px) 0; justify-content:space-between; gap:12px; font-size:13px; color:#8fa9c5 }
+  .footer div { display:flex; gap:24px; flex-wrap:wrap }
+  dialog { color:var(--ink); background:#091e36; border:1px solid #446181; border-radius:20px; width:min(640px,94vw); max-height:94svh; padding:28px; box-shadow:0 24px 120px #010913cc }
+  dialog::backdrop { background:#020a15cf; backdrop-filter:blur(14px) }
+  dialog .meta { margin-bottom:16px }
+  .close { color:var(--ink); border:1px solid #53708d; border-radius:8px; padding:7px 13px }
+  .close:hover { background:#29415a }
+  #guide ol { padding:0; list-style:none }
+  #guide li { display:grid; grid-template-columns:60px 1fr; gap:13px; margin:12px 0; font-size:15px; color:#d7e9f9 }
+  #guide time { color:var(--mint); font-family:Consolas,monospace; font-weight:600 }
+  #guide p { border-top:1px solid var(--line); padding-top:14px; font-size:14px; color:#bcd3eb }
+  #film { padding:12px; border-radius:14px; background:#020914; width:min(96vw,150svh); max-width:96vw; overflow:hidden }
+  #film .meta { margin:0 3px 12px; font-size:16px; color:var(--ink) }
+  #film video { display:block; width:100%; max-height:calc(94svh - 94px); aspect-ratio:16/9; background:black }
+  #film video:fullscreen { width:100vw; height:100vh; max-height:none }
+  #film video::cue { color:white; background:#021126db; font-family:"Microsoft YaHei UI",sans-serif }
+  #message:not(:empty) { padding:10px; color:var(--amber) }
+  @media(min-width:1024px) and (max-height:800px) {
+    .footer { padding:20px 0 14px }
+    .hero { padding:18px 0 30px; min-height:51svh }
+  }
+  @media(max-width:1050px){
+    .inner { width:92% } .words { width:51% } .actions { gap:10px } .play { padding-inline:14px; gap:9px }
+    .content { gap:30px; grid-template-columns:1fr 1fr } .description { font-size:13px }
+  }
+  @media(max-width:820px){
+    .inner { width:89% }
+    .hero { min-height:clamp(490px,84vw,620px); justify-content:flex-start; align-items:flex-end; padding:200px 0 18px }
+    .mast:before { background:linear-gradient(#010e21aa 0%,transparent 25%,#030e1e18 40%,#030e1ef0 67%,#030e1e 100%),url("../气象智创工厂移动端APP开发包_v3.1/app/web/icons/station.webp") 11% top / auto 85% no-repeat }
+    .words { width:100%; padding:0 } h1 { font-size:clamp(52px,11vw,80px) }
+    .content { grid-template-columns:1fr; gap:28px; padding-top:22px }
+    .brand { font-size:18px; gap:8px } .links { font-size:14px; gap:16px } .opts { gap:15px; font-size:13px }
+    .footer { flex-wrap:wrap-reverse; padding:24px 0 36px } .footer div { gap:14px }
+  }
+  @media(max-width:520px){
+    .inner { width:90% } .top { gap:6px } .brand img { width:26px } .brand { font-size:16px }
+    .links { gap:12px; font-size:13px } .links span { display:none }
+    .hero { min-height:454px; padding:221px 0 16px } .mast:before { background-size:cover,auto 76% }
+    .words p { font-size:15px; letter-spacing:.01em } .words p span { display:block }
+    .kicker { gap:12px; letter-spacing:.2em; font-size:11px } h1 { margin:10px 0 }
+    .actions { gap:9px; margin:19px 0 9px; flex-wrap:nowrap }
+    .play { padding:0 8px; flex:1 0 auto; font-size:15px; gap:6px; height:49px }
+    .trace .meta { flex-wrap:wrap; gap:6px } h2 { font-size:18px } #guide { padding:19px }
+    .trace .meta:last-child { font-size:12px } .trace svg { margin-top:10px }
+  }
+  @media(max-width:355px){
+    .inner { width:92% } .play { font-size:14px; padding:0 5px; gap:5px } .brand { font-size:15px }
+    .links { font-size:12px; gap:9px } .trace h2 { font-size:16px }
+  }
+</style>
+</head>
+<body>
+<header class="mast">
+  <div class="inner">
+    <nav class="top" aria-label="放映资料">
+      <div class="brand"><img src="../气象智创工厂移动端APP开发包_v3.1/app/web/icons/mark.svg" alt="">气象智创工厂</div>
+      <div class="links">
+        <button id="guideBtn" aria-haspopup="dialog">放映顺序</button>
+        <a href="气象应用工坊答辩.pptx"><span>答辩 </span>PPT ↗</a>
+      </div>
+    </nav>
+    <div class="hero">
+      <div class="words">
+        <div class="kicker">WEATHER STUDIO　/　3.3</div>
+        <h1>风的切面</h1>
+        <p>一句中文，生成一款气象应用。<span>让风留下证据。</span></p>
+        <div class="actions">
+          <button class="play" data-version="short" aria-haspopup="dialog">
+            <svg viewBox="0 0 16 18" aria-hidden="true"><path d="M1 2Q1 0 3 1L15 8Q16.5 9 15 10L3 17Q1 18 1 16Z"/></svg>
+            赛场版 <b class="mono">00:58</b>
+          </button>
+          <button class="play" data-version="full" aria-haspopup="dialog">
+            <svg viewBox="0 0 16 18" aria-hidden="true"><path d="M1 2Q1 0 3 1L15 8Q16.5 9 15 10L3 17Q1 18 1 16Z"/></svg>
+            完整版 <b class="mono">02:00</b>
+          </button>
+        </div>
+        <div class="opts">
+          <label><input type="checkbox" id="fullScreen" checked>全屏播放</label>
+          <label><input type="checkbox" id="captions">中文字幕</label>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+<main class="inner content">
+  <section class="trace">
+    <div class="meta">
+      <h2>127–142 米矢量风切变</h2>
+      <output id="reading" class="mono" for="trace">04:20　0.02070 s⁻¹</output>
+    </div>
+    <svg id="trace" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="143"
+         aria-label="9 月 2 日实测切变，左右键切换时次" viewBox="0 0 572 110" preserveAspectRatio="none">
+      <defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+        <stop stop-color="#61e8df" stop-opacity=".35"/><stop offset="1" stop-color="#61e8df" stop-opacity=".02"/>
+      </linearGradient></defs>
+      <g stroke="#233851" stroke-width="1"><path d="M0 108H572M0 71H572M0 1H572"/></g>
+      <path d="M0 35H572" stroke="#efbd78" stroke-dasharray="5 6" vector-effect="non-scaling-stroke"/>
+      <path id="fill" fill="url(#fade)"/>
+      <path id="curve" stroke="#70ebdd" stroke-linejoin="round" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      <path id="cursor" d="M0 0V108" stroke="#f6d391" stroke-opacity=".8"/>
+      <g id="dot">
+        <circle r="10" fill="#ffcd8838"/><circle r="4.4" fill="#ffd48e" stroke="#231720" stroke-width="1.8"/></g>
+    </svg>
+    <div class="meta">
+      <span>2026.09.02　实测 · 144 时次</span>
+      <span class="description"><i>阈值 0.020 s⁻¹</i>　15 段</span>
+    </div>
+  </section>
+  <section class="menu" aria-label="离线应用">
+    <a href="实测风切变复盘.html" target="_blank" rel="noopener">
+      <svg viewBox="0 0 36 36" aria-hidden="true">
+        <circle cx="18" cy="18" r="14"/><circle cx="18" cy="18" r="8"/>
+        <path d="M18 18L30 6M18 1V8M18 28V35M1 18H8M28 18H35"/><circle cx="18" cy="18" r="2" fill="currentColor"/>
+      </svg>
+      <div><h2>实测风切变复盘</h2><span class="description">回到 04:20，核对两层风速和来向。</span></div>
+    </a>
+    <a href="双层均方根风速/沿海风电廓线复盘.html" target="_blank" rel="noopener">
+      <svg viewBox="0 0 36 36" aria-hidden="true">
+        <path d="M3 11L18 3L33 11L18 19Z M3 18L18 26L33 18M3 25L18 33L33 25"/>
+      </svg>
+      <div><h2>双层均方根风速</h2><span class="description">在 24 帧合成廓线上修改条件并重算。</span></div>
+    </a>
+  </section>
+</main>
+<footer class="inner footer">
+  <span>气象智创工厂　·　气象应用生成平台与组件库</span>
+  <div><a href="演示手册.md">演示手册</a><a href="Android/WeatherStudio-3.3-debug.apk">Android 调试版</a></div>
+</footer>
+<dialog id="guide" aria-labelledby="guideTitle">
+  <div class="meta"><h2 id="guideTitle">五分钟放映顺序</h2><button class="close" autofocus>关闭</button></div>
+  <ol>
+    <li><time>00:00</time>第 1 页。交班后要换条件，还得再找人写程序吗？</li>
+    <li><time>00:18</time>播放 58 秒赛场版。声音和字幕都随文件本地播放。</li>
+    <li><time>01:16</time>第 2、3 页。讲双层均速函数和高度分支的结果。</li>
+    <li><time>02:14</time>第 4 页。切到工坊生成 127–142 米矢量风切变应用。</li>
+    <li><time>02:46</time>进入大屏回放，选最长事件，核对 04:20 两层读数。</li>
+    <li><time>03:05</time>打开实测复盘文件，在对照实验中把阈值调至 0.030。</li>
+    <li><time>03:29</time>第 5 页。低层有 144 次有效观测，高层这六次都缺测。</li>
+    <li><time>04:10</time>第 6 页。手机交班，独立复算。04:54 结束。</li>
+  </ol>
+  <p>赛前打开 PPT、工坊和实测复盘文件。若现场生成超时，可用已导出的同题复盘文件，并向评委说明。具体时限以现场通知为准。</p>
+</dialog>
+<dialog id="film" aria-labelledby="filmTitle">
+  <div class="meta"><strong id="filmTitle">风的切面</strong><button class="close" autofocus>退出放映</button></div>
+  <div id="screen"></div>
+  <div role="alert" id="message"></div>
+</dialog>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const films = {
+  short: {name:"赛场版", path:"一分钟作品演示.mp4", cues: [
+    [0.379, 3.825, "一句中文，生成气象应用！"],
+    [4.325, 7.203, "一天，一百四十四次雷达观测。"],
+    [8.385, 10.835, "沿着时间和高度，读出风速。"],
+    [12.312, 15.367, "找出两层风之间的风切变事件。"],
+    [16.08, 19.755, "本地模型写代码，校验通过再运行。"],
+    [20.118, 23.746, "二十六次达到阈值，合为十五段事件。"],
+    [24.222, 27.637, "最长的一段，首尾相隔五十分钟。"],
+    [28.1, 31.745, "回到四点二十，核对风速和风向。"],
+    [32.255, 34.844, "提高阈值，结果降到零次。"],
+    [36.18, 39.49, "再看高空，六次都缺测，无法判断。"],
+    [40.335, 42.625, "用中文，还能定义新指标。"],
+    [44.325, 46.861, "把组件连起来，比较不同高度。"],
+    [48.134, 51.593, "手机上调参。导出后，断网也能重算。"],
+    [54.225, 56.291, "气象智创工厂。"]
+  ]},
+  full: {name:"完整版", path:"风的切面_完整版.mp4", cues: [
+    [0.699, 3.48, "风切变，何时越过阈值？"],
+    [8.207, 11.434, "激光雷达，每十分钟记录一次风场。"],
+    [12.505, 14.821, "这里是气象智创工厂。"],
+    [16.315, 19.576999999999998, "沿着时间和高度，回放一天的风。"],
+    [21.124, 23.564, "没有读数的地方，留白。"],
+    [24.555, 28.638, "帮我找出这两层之间，风切变达到阈值的时段。"],
+    [32.215, 34.16, "本地模型写出代码。"],
+    [36.232, 39.4, "先核对语法、接口和观测层。"],
+    [40.305, 43.183, "一天里，二十六次达到阈值。"],
+    [44.29, 47.685, "合并相邻的记录，得到十五段事件。"],
+    [48.262, 51.677, "最长的一段，首尾相隔五十分钟。"],
+    [52.15, 55.725, "回到四点二十，核对风速和风向。"],
+    [56.465, 57.828, "调高阈值呢？"],
+    [60.425, 62.771, "只把阈值调到零点零三。"],
+    [64.38, 67.675, "这一天，没有一次达到阈值。"],
+    [68.177, 71.487, "再看高空，六次都缺测，无法判断。"],
+    [72.275, 74.593, "那两层风速的平均值呢？"],
+    [76.441, 79.341, "有两次，达到每秒九米。"],
+    [80.389, 83.665, "每个组件，都能核对输入和输出。"],
+    [84.187, 87.446, "同一份数据，选取不同高度再算。"],
+    [88.336, 94.866, "在手机上，试一组新参数。\n保存为新版，原版也能随时调回。"],
+    [96.335, 99.476, "交给下一班，一个网页文件就够了。"],
+    [100.258, 103.529, "断开网络，依然能回放、重算。"],
+    [104.163, 107.788, "一千零八个结果，独立复算，逐一吻合。"],
+    [112.553, 115.401, "让风，留下证据。"]
+  ]}
+};
+const film = $("film"), guide = $("guide");
+$("guideBtn").onclick = () => guide.showModal();
+for (const dialog of [guide, film]) dialog.querySelector(".close").onclick = () => dialog.close();
+
+let active;
+function project(name) {
+  const show = films[name];
+  const video = document.createElement("video");
+  active = video;
+  video.controls = true;
+  video.playsInline = true;
+  video.src = show.path;
+  $("filmTitle").textContent = "风的切面　/　" + show.name;
+  $("screen").replaceChildren(video);
+  $("message").textContent = "";
+  film.showModal();
+  // In-memory cues also work when the presentation is opened via file://.
+  const track = video.addTextTrack("subtitles", "简体中文", "zh-CN");
+  for (const [start,end,line] of show.cues) track.addCue(new VTTCue(start, end, line));
+  track.mode = $("captions").checked ? "showing" : "disabled";
+  video.onended = () => {
+    if (document.fullscreenElement === video) document.exitFullscreen().catch(() => {});
+    if (active === video) film.close();
+  };
+  video.onerror = () => {
+    if (active !== video) return;
+    if (document.fullscreenElement === video) document.exitFullscreen().catch(() => {});
+    $("message").textContent = "无法读取视频，请在本地播放器打开同目录的 " + show.path;
+  };
+  video.play().catch(() => {
+    if (active === video && !video.error) $("message").textContent = "请点播放器中的播放按钮。";
+  });
+  if ($("fullScreen").checked && video.requestFullscreen) video.requestFullscreen().catch(() => {});
+}
+for (const button of document.querySelectorAll(".play")) button.onclick = () => project(button.dataset.version);
+film.onclose = () => {
+  const video = active;
+  active = null;
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  video.remove();
+};
+
+// Horizontal vector shear at 127 and 142 m, 2026-09-02, ten-minute cadence.
+const shear = [
+  0.020142667, 0.015214187, 0.021356573, 0.016112147, 0.020850732, 0.014410002, 0.026750049, 0.026678247,
+  0.020160782, 0.020084335, 0.013360794, 0.020076046, 0.013658847, 0.007509058, 0.013354631, 0.021230023,
+  0.01381498, 0.013861026, 0.013353084, 0.020466923, 0.020000242, 0.020422502, 0.014466405, 0.020700313,
+  0.020617067, 0.020589523, 0.020700453, 0.020362449, 0.02000711, 0.013341411, 0.013480926, 0.013424698,
+  0.013366104, 0.013641432, 0.020531165, 0.013351897, 0.020412245, 0.020114186, 0.013711778, 0.020011971,
+  0.014324292, 0.014103708, 0.013598253, 0.013442532, 0.007239134, 0.013338594, 0.013355623, 0.007869844,
+  0.005445353, 0.013473452, 0.013815776, 0.013346015, 0.007314915, 0.013350163, 0.007060936, 0.006724067,
+  0.002671512, 0.007339748, 0.006562318, 0.003164835, 0.004188747, 0.0086125, 0.009444705, 0.001396263,
+  0.007047242, 0.006892352, 0.000750491, 0.009667379, 0.005334774, 0.006675981, 0.011011448, 0.003574416,
+  0.006471594, 0.001936149, 0.004927609, 0.007837906, 0.000269944, 0.00667261, 0.004984616, 0.009695065,
+  0.00166388, 0.006786004, 0.003298664, 0.001638281, 0.008613357, 0.008507512, 0.007923214, 0.006704034,
+  0.006703727, 0.006666667, 0.007096723, 0.010811192, 0.009881776, 0.013578541, 0.01055443, 0.007096723,
+  0.007578438, 0.011257852, 0.007966605, 0.01245673, 0.013523808, 0.013365863, 0.013335701, 0.006673009,
+  0.013351111, 0.013534451, 0.013333596, 0.015900421, 0.013406231, 0.020311267, 0.000780744, 0.006735662,
+  0.021391946, 0.006964766, 0.013587878, 0.013358182, 0.01384712, 0.014603391, 0.021011348, 0.01423443,
+  0.013354761, 0.013555339, 0.013333333, 0.013833372, 0.013467846, 0.013609132, 0.013389601, 0.010006381,
+  0.006850011, 0.013447048, 0.013641432, 0.013357058, 0.007159063, 0.013344636, 0.007180914, 0.013342284,
+  0.020231945, 0.013338085, 0.006831619, 0.01343287, 0.013333568, 0.006708578, 0.013371785, 0.013337088
+];
+const trace = $("trace");
+const path = shear.map((value,i) => [4*i, +(108 - value * 3650).toFixed(3)]);
+const line = "M" + path.join("L");
+$("curve").setAttribute("d", line);
+$("fill").setAttribute("d", line + "V108H0Z");
+let sample;
+function point(i) {
+  sample = Math.max(0, Math.min(143, Math.round(i)));
+  const time = String(Math.floor(sample/6)).padStart(2,"0") + ":" + (sample%6) + "0";
+  const value = time + "　" + shear[sample].toFixed(5) + " s⁻¹";
+  $("reading").value = value;
+  trace.setAttribute("aria-valuenow", sample);
+  trace.setAttribute("aria-valuetext", value);
+  $("cursor").setAttribute("transform", "translate(" + path[sample][0] + ")");
+  $("dot").setAttribute("transform", "translate(" + path[sample] + ")");
+}
+point(26);
+trace.onpointermove = trace.onpointerdown = event => {
+  const box = trace.getBoundingClientRect();
+  point((event.clientX - box.left) / box.width * 143);
+};
+trace.onkeydown = event => {
+  const next = { ArrowLeft: sample - 1, ArrowRight: sample + 1, Home: 0, End: 143 };
+  if (event.key in next) { event.preventDefault(); point(next[event.key]); }
+};
+</script>
+</body>
+</html>
