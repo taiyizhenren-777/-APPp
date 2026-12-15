@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "气象智创工厂移动端APP开发包_v3.1" / "app"
 sys.path.insert(0, str(APP))
 import studio  # noqa: E402
+import studio_metric  # noqa: E402
 
 NODE = """
 import { readFileSync } from "node:fs";
@@ -51,13 +52,14 @@ def main():
              ("动压", 40, 1), ("双层均方根", 8, 2), ("风速差绝对值", 1, 1), ("双层均速", 9, 1)]
     if len(records) != len(cases):
         raise ValueError("本次验算需要七份生成记录")
-    modules = []
+    modules, nodes = [], []
     for entry in records:
         if entry["mode"] != "model":
             raise ValueError("出现非模型记录")
         spec, _ = studio.read_source(entry["source"])
         studio.validate_spec(spec, day["heights"])
         # Never evaluate raw model text. Re-emit only the whitelisted spec and arithmetic expression.
+        nodes.append(studio_metric.run(day, {"version": 1, "spec": spec}))
         source = studio.emit_source(spec)
         modules.append(source.replace("./studio-engine.js", (APP / "web/js/studio-engine.js").as_uri(), 1))
     process = subprocess.run(["node", "--input-type=module", "-e", NODE], check=True, timeout=30,
@@ -81,7 +83,11 @@ def main():
         spans = [s for s in spans if s[1] - s[0] + 1 >= minimum]
         if run["hits"] != hits or run["spans"] != spans:
             raise ValueError(f"{name} 达阈时次或事件边界不符")
-        print(f"{name}　{len(expected)} 点一致　达阈 {len(hits)}　事件 {len(spans)}")
+        node = nodes[i]
+        if (node["valid"] != len(expected) or node["hits"] != len(hits) or node["spans"] != spans
+                or not math.isclose(node["peak"], max(expected), rel_tol=1e-12, abs_tol=1e-12)):
+            raise ValueError(f"{name} 工作流复用结果不符")
+        print(f"{name}　{len(expected)} 点一致　达阈 {len(hits)}　事件 {len(spans)}　工作流复核通过")
 
 
 if __name__ == "__main__":

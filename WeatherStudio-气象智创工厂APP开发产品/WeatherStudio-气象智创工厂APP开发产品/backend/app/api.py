@@ -1001,7 +1001,10 @@ def h_plan_rollover(match, query, body, headers):
 
 
 def h_components(match, query, body, headers):
-    return 200, ok({"items": generate.load_components()})
+    result = {"items": generate.load_components()}
+    if q1(query, "saved") == "1":
+        result["saved"] = generate.saved_metrics()
+    return 200, ok(result)
 
 
 def h_generate_meta(match, query, body, headers):
@@ -1123,6 +1126,17 @@ def h_workflow_delete(match, query, body, headers):
     db.execute("DELETE FROM workflows WHERE id = ? AND user_id = ?",
                (workflow_id, db.current_user_id()))
     return 200, ok({"deleted": workflow_id})
+
+
+def h_workflow_validate(match, query, body, headers):
+    dsl = body_json(body).get("dsl")
+    if not isinstance(dsl, dict):
+        raise ApiError(400, "bad_dsl", "工作流 DSL 格式不正确")
+    try:
+        order = generate.validate_workflow(dsl)
+    except ValueError as exc:
+        raise ApiError(400, "bad_workflow", str(exc))
+    return 200, ok({"order": order})
 
 
 def h_workflow_run(match, query, body, headers):
@@ -1283,6 +1297,7 @@ ROUTES = [
     ("GET", re.compile(r"/api/workflows"), h_workflows_list),
     ("POST", re.compile(r"/api/workflows"), h_workflows_create),
     ("DELETE", re.compile(r"/api/workflows/([A-Za-z0-9_]+)"), h_workflow_delete),
+    ("POST", re.compile(r"/api/workflows/validate"), h_workflow_validate),
     ("POST", re.compile(r"/api/workflows/run"), h_workflow_run),
     ("DELETE", re.compile(r"/api/logs"), h_logs_clear),
     ("GET", re.compile(r"/api/logs/export"), h_logs_export),

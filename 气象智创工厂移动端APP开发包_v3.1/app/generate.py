@@ -12,6 +12,7 @@ from datetime import datetime
 import datasets
 import db
 import payload as P
+import studio_metric
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 COMPONENTS_PATH = os.path.join(APP_DIR, "seed", "components.json")
@@ -132,6 +133,29 @@ WIZARDS = [
 def load_components() -> list:
     with open(COMPONENTS_PATH, "r", encoding="utf-8") as fh:
         return json.load(fh)
+
+
+def saved_metrics() -> list:
+    """每份已保存的工坊应用提供一个选中版本，只向当前账号返回可移植的指标参数。"""
+    rows = db.query("SELECT id, config_json, dataset_id FROM apps WHERE user_id = ? ORDER BY created_at DESC",
+                    (db.current_user_id(),))
+    items = []
+    for row in rows:
+        try:
+            app = json.loads(row["config_json"])
+            if app["kind"] != "studio":
+                continue
+            current = app["studio_current"]
+            revisions = app["studio_versions"]
+            if type(current) is not int or current < 0 or not isinstance(revisions, list):
+                continue
+            params = {"version": current + 1, "spec": revisions[current]["spec"]}
+            studio_metric.validate(params)
+        except (ValueError, KeyError, IndexError, TypeError, OverflowError, RecursionError):
+            # 跳过没有有效指标的旧版应用，其余项目仍可使用。
+            continue
+        items.append({"id": row["id"], "dataset_id": row["dataset_id"], "params": params})
+    return items
 
 
 def component_index() -> dict:
@@ -374,7 +398,9 @@ def validate_workflow(dsl: dict) -> list:
         ids.append(node_id)
     known = component_index()
     for node in nodes:
-        if node["component"] not in known:
+        if node["component"] == studio_metric.COMPONENT:
+            studio_metric.validate(node.get("params"))
+        elif node["component"] not in known:
             raise ValueError("未知组件：%s" % node["component"])
     incoming = {node_id: 0 for node_id in ids}
     graph = {node_id: [] for node_id in ids}
@@ -405,6 +431,8 @@ def validate_workflow(dsl: dict) -> list:
 def component_result(component: str, payload_data: dict | None, params=None) -> dict:
     if not payload_data:
         return {"status": "empty", "message": "没有可用数据集"}
+    if component == studio_metric.COMPONENT:
+        return studio_metric.run(payload_data, params)
     kind = payload_data.get("kind")
     times = payload_data.get("times") or []
     heights = payload_data.get("heights") or []

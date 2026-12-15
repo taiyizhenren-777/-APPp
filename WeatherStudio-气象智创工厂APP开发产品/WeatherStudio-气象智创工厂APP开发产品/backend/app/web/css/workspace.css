@@ -337,3 +337,62 @@ button, textarea, select, input { font-family: inherit; }
   .cockpit .page-head .toolbar { max-width: 58%; justify-content: flex-end; }
   .cockpit .page-head .toolbar .input { width: min(100%,345px); }
 }
+
+/* A saved metric is also a portable workflow component. */
+.component-card[data-group="5"] { --tint: #65e6ff; background: linear-gradient(125deg,#102b40,#0d1b2e 80%); }
+.component-card[data-group="5"] .component-id { max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.component-desc { overflow-wrap: anywhere; }
+.registry-dialog {
+  width: min(700px,94vw); max-width: 94vw; max-height: 90dvh; overflow: auto;
+  background: linear-gradient(155deg,#142841,var(--panel) 50%); border: 1px solid #35526e;
+  color: var(--text); padding: 24px; border-radius: 20px; margin: auto; overflow-wrap: anywhere;
+  box-shadow: 0 28px 90px #0009; overscroll-behavior: contain; font-variant-numeric: tabular-nums;
+}
+.registry-dialog::backdrop { background: #030b17c4; backdrop-filter: blur(6px); }
+.registry-dialog header, .registry-dialog footer, .trial-controls, .trial-meta, .trial-actions, .trial-time, .wf-source {
+  display: flex; align-items: center; gap: 12px;
+}
+.registry-dialog header { justify-content: space-between; }
+.registry-dialog header h3 { margin: 0; font-size: clamp(17px,2.1vw,22px); line-height: 1.45; }
+.registry-dialog .btn { flex-shrink: 0; }
+.registry-dialog footer { justify-content: flex-end; flex-wrap: wrap; margin-top: 8px; }
+.trial-meta { margin: 14px 0 8px; color: var(--muted); font-size: 12px; flex-wrap: wrap; }
+.trial-meta strong { color: var(--accent); }
+.registry-dialog .registry-scope { font-size: 15px; }
+.trial-source, .wf-snapshot p { margin: 12px 0; font-size: 13px; line-height: 1.65; color: #b7cbe1; }
+.trial-code { display: block; color: #85d9ff; font: 14px/1.6 Consolas,monospace; margin: 10px 0; }
+.trial-controls { margin: 18px 0 12px; }
+.trial-controls select, .wf-source .input { min-width: 0; flex: 1; }
+.trial-result:not(:empty) { padding: 16px; border-radius: 11px; color: #d7edff; background: #071629; }
+.trial-result strong { font-size: 13px; color: var(--accent); }
+.trial-result:not([data-state="ok"]) strong { color: var(--amber); }
+.trial-result p { font-size: 16px; line-height: 1.65; margin: 6px 0 14px; }
+.trial-actions { flex-wrap: wrap; font-size: 13px; }
+.trial-actions details[open] { width: 100%; }
+.trial-definition { border-top: 1px solid var(--line); padding: 14px 0; margin-top: 16px; font-size: 14px; }
+.trial-ports h4 { margin: 15px 0 3px; }
+.trial-ports .kv-row { display: grid; grid-template-columns: 1fr 1fr 2fr; padding: 9px 0; gap: 12px; }
+.trial-ports :is(.small,.mono) { font-size: 13px; min-width: 0; }
+.registry-dialog .result-pre { font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 230px; }
+.trial-canvas { background: #071525; border-radius: 10px; }
+.trial-canvas canvas { display: block; }
+.trial-time output { font: 14px Consolas,monospace; color: var(--accent); }
+.trial-time input { accent-color: var(--accent); min-width: 70px; flex: 1; }
+.wf-snapshot { grid-column: 1/-1; color: #bdd4ef; font-size: 13px; margin-top: 6px; overflow-wrap: anywhere; }
+.wf-snapshot summary { cursor: pointer; line-height: 1.8; }
+.wf-snapshot strong { color: var(--accent); font-weight: 500; }
+.wf-snapshot .wf-params { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.wf-snapshot .wf-param { width: auto; }
+.wf-snapshot p { margin: 10px 0 0; font-family: Consolas,monospace; }
+@media (max-width: 560px) {
+  .registry-dialog { padding: 16px; border-radius: 15px; }
+  .registry-dialog .registry-scope { font-size: 14px; }
+  .trial-result p { font-size: 14px; }
+  .trial-ports .kv-row { grid-template-columns: 1fr 1fr; gap: 5px; }
+  .trial-ports .kv-row span:last-child { grid-column: 1/-1; }
+  .registry-dialog footer { gap: 8px; }
+  .registry-dialog .btn { padding: 8px 10px; }
+  .trial-controls, .trial-time { gap: 8px; }
+  .trial-time output { font-size: 12px; }
+  .trial-result:not(:empty) { padding: 12px; }
+}

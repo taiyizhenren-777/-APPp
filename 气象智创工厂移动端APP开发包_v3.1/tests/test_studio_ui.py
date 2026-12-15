@@ -41,6 +41,64 @@ def page_step(label, body):
 
 @unittest.skipUnless(ui.CHROME and ui.NODE, "需要 Chrome/Edge 与 Node")
 class StudioUiTest(unittest.TestCase):
+    def test_saved_metric_rebinds_without_changing_the_original(self):
+        server = Server()
+        self.addCleanup(server.stop)
+        server.wait()
+        steps = [
+            {"label": "start", "nav": server.base + "/#/studio",
+             "wait_for": "document.querySelector('[data-testid=studio-example-shear]:enabled')", "timeout": 45000},
+            page_step("复用指标", """
+              item('example-shear').click();
+              await wait('生成', () => text('spec-version').startsWith('v1 ') && !item('save').disabled);
+              item('save').click();
+              await wait('保存', () => !item('reuse').hidden);
+              const original = item('reopen').href;
+              item('reuse').click();
+              const q = sel => document.querySelector(sel);
+              await wait('组件详情', () => q('.trial-controls select'));
+              const select = q('.trial-controls select');
+              select.value = Array.from(select.options).find(o => o.textContent.includes('2026-09-01')).value;
+              select.dispatchEvent(new Event('change'));
+              q('.trial-controls button').click();
+              await wait('9 月 1 日复算', () => q('.trial-result .trial-view'));
+              const trial = q('.trial-result p').textContent;
+              q('.registry-dialog footer button:last-child').click();
+              await wait('载入节点', () => q('.wf-heading .primary'));
+              const run = () => q('.wf-heading .primary').click();
+              run();
+              await wait('工作流', () => q('.wf-output .trial-view'));
+              const first = q('.wf-output p').textContent;
+              q('.wf-output .trial-view').click();
+              await wait('核对回放', () => q('.obs-replay[open]'));
+              const title = q('.obs-desc').textContent;
+              q('.obs-replay [data-back]').click();
+              const threshold = q('.wf-snapshot input[aria-label*="阈值"]');
+              threshold.value = "0.030";
+              threshold.dispatchEvent(new Event('input'));
+              await wait('旧数字失效', () => !q('.wf-output'));
+              run();
+              await wait('改阈值', () => q('.wf-output .trial-view'));
+              const revised = q('.wf-output p').textContent;
+              location.href = original;
+              await wait('回到原版', () => !!item('kpi-events') && text('spec-version').startsWith('v1 '));
+              return {trial, first, title, revised, original:summary()};
+            """),
+        ]
+        config = {"chrome": ui.CHROME, "port": ui.free_port(), "origin": server.base,
+                  "cookie": server.token, "mobile": {"width": 390, "height": 844}, "steps": steps}
+        run = subprocess.run([ui.NODE, ui.RUNNER, json.dumps(config)], capture_output=True, timeout=120)
+        self.assertTrue(run.stdout, run.stderr.decode("utf-8", "replace"))
+        report = json.loads(run.stdout)
+        self.assertTrue(report["ok"], json.dumps(report, ensure_ascii=False, indent=2))
+        data = report["results"][-1]["value"]
+        self.assertIn("34 次达阈，18 段事件", data["trial"])
+        self.assertEqual(data["trial"], data["first"])
+        self.assertIn("2026-09-01", data["title"])
+        self.assertIn("0 次达阈，0 段事件", data["revised"])
+        self.assertIn("2026-09-02", data["original"]["dataset"])
+        self.assertEqual(data["original"]["events"], 15)
+
     def test_projector_replay_links_events_and_readings(self):
         server = Server()
         self.addCleanup(server.stop)

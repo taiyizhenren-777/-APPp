@@ -431,7 +431,7 @@ def _verify_date(prompt, times):
             raise CompileError("dataset_date", "需求日期与当前数据范围不一致，请先选择对应日期的廓线数据集。")
 
 
-def _cadence(bundle):
+def sample_interval(bundle):
     declared = bundle.get("step_sec") or bundle.get("stats", {}).get("step_sec")
     synthetic_builtin = bundle.get("origin") == "builtin" and bundle.get("meta", {}).get("synthetic")
     if declared and declared > 0 and not synthetic_builtin:
@@ -593,7 +593,7 @@ def compile_app(prompt, bundle, previous=None, *, local_only=False):
     if previous is not None:
         validate_spec(previous)
     _verify_date(prompt, bundle.get("times", []))
-    step_seconds = _cadence(bundle)
+    step_seconds = sample_interval(bundle)
     fields = _prompt_bindings(prompt, previous, step_seconds)
     ready, reason = (False, "已选择本地规则。") if local_only else agent.llm_ready()
     checks = []

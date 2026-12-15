@@ -713,6 +713,7 @@ export default {
       }, "下载单文件 HTML");
       R.saveBtn = h("button", { type: "button", class: "btn", "data-testid": "studio-save", onclick: saveSnapshot }, "保存应用");
       R.savedLink = h("a", { class: "btn", "data-testid": "studio-reopen", hidden: true }, "打开已保存版本");
+      R.reuseLink = h("a", { class: "btn", "data-testid": "studio-reuse", hidden: true }, "复用为组件 ↗");
       R.verification = h("div", { "data-testid": "studio-verification" });
       R.kpis = h("div", { class: "st-kpis", "data-testid": "studio-kpis" });
 
@@ -787,7 +788,7 @@ export default {
       R.track = h("div", { class: "st-track", "aria-label": "本版计算过程", "data-testid": "studio-track" });
       R.insight = h("div", { class: "st-insight", "data-testid": "studio-insight" });
       R.result = h("div", { class: "st-result", "data-testid": "studio-result", hidden: true }, [
-        h("div", { class: "st-result-bar" }, [R.resultBar, R.compare, R.saveBtn, R.savedLink, R.exportBtn]),
+        h("div", { class: "st-result-bar" }, [R.resultBar, R.compare, R.saveBtn, R.savedLink, R.reuseLink, R.exportBtn]),
         R.track, R.kpis, R.insight,
         R.chartPanel,
         h("div", { class: "st-split" }, [R.eventsPanel, R.evidencePanel]),
@@ -2135,7 +2136,8 @@ export default {
       const saved = S.savedKey === snapshotKey();
       R.saveBtn.disabled = S.busy || S.saving || saved;
       R.saveBtn.textContent = saved ? "已保存" : "保存应用";
-      R.savedLink.hidden = !saved;
+      R.savedLink.hidden = R.reuseLink.hidden = !saved;
+      if (saved) R.reuseLink.href = "#/components?saved=" + encodeURIComponent(S.savedId);
       if (saved) R.savedLink.href = "#/studio?app=" + encodeURIComponent(S.savedId);
     }
 

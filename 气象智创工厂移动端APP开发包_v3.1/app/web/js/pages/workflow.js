@@ -1,5 +1,6 @@
 import * as api from "../api.js";
-import { trialName } from "../component-catalog.js";
+import { METRIC, catalog, metricName, metricScope, metricUnit, nodeFor, resultText, trialName } from "../component-catalog.js";
+import { viewButton } from "../component-view.js";
 import { currentDataset } from "../store.js";
 import { el, toast, promptDialog, saveFile } from "../ui.js";
 
@@ -18,17 +19,21 @@ export default {
     };
 
     try {
-      ui.components = (await api.get("/api/components")).items;
-      ui.saved = (await api.get("/api/workflows")).items;
+      const [library, workflows, datasets] = await Promise.all([
+        api.get("/api/components?saved=1"), api.get("/api/workflows"), api.get("/api/datasets"),
+      ]);
+      ui.components = catalog(library);
+      ui.saved = workflows.items;
+      ui.datasets = datasets.items;
     } catch (err) {
       page.appendChild(el("div", { class: "page-error", text: "加载失败：" + err.message }));
       return () => {};
     }
 
-    const prefill = ctx && ctx.params && ctx.params.component;
-    if (prefill && ui.components.some((item) => item.id === prefill)) {
-      ui.dsl.nodes.push({ id: "n1", component: prefill, params: {} });
-    }
+    const prefill = ui.components.find(item => item.id === ctx?.params?.component);
+    if (prefill) ui.dsl.nodes.push({ id: "n1", ...nodeFor(prefill) });
+    const wanted = ctx?.params?.dataset || prefill?.dataset_id || currentDataset()?.id;
+    ui.dataset = ui.datasets.find(item => item.id === wanted)?.id || ui.datasets[0]?.id || "";
 
     let generation = 0;
     function invalidate() {
@@ -75,11 +80,12 @@ export default {
           const ids = new Set(dsl.nodes.map(node => node?.id));
           if (dsl.nodes.length > 30 || ids.size !== dsl.nodes.length || dsl.edges.length > 435 ||
               dsl.nodes.some(n => !n || typeof n.id !== "string" || !n.id.trim() ||
-              !ui.components.some(item => item.id === n.component) ||
+              (n.component !== METRIC && !ui.components.some(item => !item.params && item.id === n.component)) ||
               (n.params !== undefined && (!n.params || typeof n.params !== "object" || Array.isArray(n.params)))) ||
               dsl.edges.some(e => !e || !ids.has(e.from) || !ids.has(e.to))) {
             throw new Error("请检查节点、参数和连线，最多支持 30 个已注册节点。");
           }
+          await api.post("/api/workflows/validate", { dsl });
           ui.dsl = dsl;
           ui.result = null;
           draw();
@@ -131,6 +137,28 @@ export default {
         }),
       ]);
       let controls = [];
+      if (node.component === METRIC) {
+        const spec = params.spec;
+        const field = (label, key, min, step = "any") => el("label", { class: "wf-param" }, [
+          label, el("input", { type: "number", class: "input", value: spec[key], min, step, required: true,
+            "aria-label": node.id + " " + label, oninput: e => {
+              spec[key] = e.target.valueAsNumber;
+              invalidate();
+              desc.textContent = e.target.validity.valid ? metricScope(spec) : "请核对计算条件";
+            } }),
+        ]);
+        const desc = el("span", { text: metricScope(spec) });
+        return el("details", { class: "wf-snapshot" }, [
+          el("summary", {}, [el("strong", { text: "调整副本参数　" }), desc]),
+          el("div", { class: "wf-params" }, [
+            field(spec.upper_m == null ? "高度 m" : "下层 m", "lower_m", 0),
+            spec.upper_m == null ? null : field("上层 m", "upper_m", 0),
+            field("阈值 " + metricUnit(spec), "threshold", spec.metric === "formula" ? undefined : 0),
+            field("最少连续点数", "min_samples", 1, 1),
+          ]),
+          el("p", { text: spec.formula || spec.title }),
+        ]);
+      }
       if (node.component === "radar-data-qc") {
         controls = [number("最低层 m", "min_height_m", "不限"), number("最高层 m", "max_height_m", "不限")];
       } else if (["weather-risk-index", "wind-shear-analyzer"].includes(node.component)) {
@@ -148,7 +176,7 @@ export default {
     function buildLeft() {
       const palette = el("div", { class: "toolbar wf-palette" }, [
         el("select", { class: "input", id: "wfComponent", "aria-label": "可用组件" },
-          ui.components.map((item) => option(item.id, `${item.category} · ${item.name}`, ""))),
+          ui.components.map((item) => option(item.id, optionName(item), ""))),
         el("button", { class: "btn primary", text: "添加节点", onclick: addNode }),
       ]);
 
@@ -156,10 +184,13 @@ export default {
         el("div", { class: "node-row" }, [
           el("span", { class: "mono node-id", text: node.id }),
           el("select", { class: "input", "aria-label": node.id + " 选择组件", onchange: (event) => {
-            node.component = event.target.value;
-            node.params = {};
+            const item = ui.components.find(c => c.id === event.target.value);
+            if (item) Object.assign(node, nodeFor(item));
             draw();
-          } }, ui.components.map((item) => option(item.id, item.name, node.component))),
+          } }, [
+            ...(node.component === METRIC ? [option(METRIC, metricName(node.params.spec) + " · v" + node.params.version + " 副本", METRIC)] : []),
+            ...ui.components.map(item => option(item.id, item.params ? optionName(item) : item.name, node.component)),
+          ]),
           el("button", { class: "btn sm danger", text: "删除", onclick: () => removeNode(node.id) }),
           controlsFor(node),
         ])));
@@ -222,7 +253,9 @@ export default {
           } }),
           ui.el.run,
         ]),
-        el("p", { class: "wf-source", text: "输入数据　" + (currentDataset()?.name || "未选择") }),
+        el("label", { class: "wf-source" }, ["输入数据", el("select", { class: "input", "aria-label": "工作流输入数据",
+          onchange: event => { ui.dataset = event.target.value; invalidate(); },
+        }, ui.datasets.map(item => option(item.id, item.name, ui.dataset)))]),
         wrap,
         el("h3", { class: "card-title", style: "margin-top:10px", text: "运行结果" }),
         ui.el.summary,
@@ -251,7 +284,9 @@ export default {
       if (!select) return;
       if (ui.dsl.nodes.length >= 30) { toast("最多添加 30 个节点", "error"); return; }
       const id = "n" + (Math.max(0, ...ui.dsl.nodes.map((node) => Number(String(node.id).slice(1)) || 0)) + 1);
-      ui.dsl.nodes.push({ id, component: select.value, params: {} });
+      const item = ui.components.find(c => c.id === select.value);
+      if (!item) return;
+      ui.dsl.nodes.push({ id, ...nodeFor(item) });
       draw();
       toast(`已添加 ${id}`, "ok");
     }
@@ -350,7 +385,7 @@ export default {
         ctx.textAlign = "left";
         ctx.fillStyle = "#eef5ff";
         ctx.font = 'bold 14px "Microsoft YaHei", sans-serif';
-        ctx.fillText(trialName(node.component), x + 10, y + 42, block - 20);
+        ctx.fillText(trialName(node.component, node.params), x + 10, y + 42, block - 20);
       }
     }
 
@@ -363,7 +398,7 @@ export default {
       try {
         const result = await api.post("/api/workflows/run", {
           dsl: ui.dsl,
-          dataset_id: currentDataset()?.id || null,
+          dataset_id: ui.dataset || null,
         });
         if (started !== generation) return;
         ui.result = result;
@@ -386,7 +421,7 @@ export default {
       const branches = ui.result.order.filter(id => ui.result.outputs[id].result.hits != null);
       if (branches.length === 2) {
         const [a, b] = branches.map(id => ui.result.outputs[id]);
-        if (a.component === b.component && a.result.threshold === b.result.threshold && a.result.operator === b.result.operator) {
+        if (a.component !== METRIC && a.component === b.component && a.result.threshold === b.result.threshold && a.result.operator === b.result.operator) {
           const unit = a.component === "weather-risk-index" ? "m/s" : "s⁻¹";
           const label = node => node.height_range_m.join("–") + " m　" +
             (node.result.valid ? node.result.hits + "/" + node.result.valid : "无有效观测");
@@ -401,18 +436,14 @@ export default {
         const item = ui.result.outputs[nodeId];
         const r = item.result;
         const state = { skipped: "已跳过", empty: "无有效输入", ok: "已计算" }[r.status] || r.status;
-        const unit = item.component === "weather-risk-index" ? "m/s" : "s⁻¹";
-        const details = r.hits != null
-          ? `${r.operator} ${r.threshold} ${unit} · ${r.valid} 个有效时次，${r.hits} 个命中`
-          : r.points != null ? "可用绘图采样点 " + r.points
-          : r.mean_obtain_rate != null ? "平均获取率 " + r.mean_obtain_rate + "%"
-          : r.message || (r.missing_rate != null ? `风速缺测 ${(r.missing_rate * 100).toFixed(1)}%`
-            : r.note || (r.rows != null ? `${r.rows} 行 × ${r.cols} 列` : "详见节点输出"));
+        const node = ui.dsl.nodes.find(n => n.id === nodeId);
+        const details = resultText(item);
         ui.el.summary.append(el("div", { class: "wf-output", "data-state": r.status }, [
           el("strong", { text: nodeId + " · " + state }),
           el("span", { text: item.upstream.length ? "来自 " + item.upstream.join("、") : "源数据" }),
           el("span", { text: item.layers ? item.layers + " 层 · " + item.height_range_m.join("–") + " m" : "" }),
           el("p", { text: details }),
+          viewButton(item, node, ui.result),
         ]));
         lines.push(`[${nodeId}] ${item.component}`);
         lines.push("  " + JSON.stringify(item.result, null, 2).replace(/\n/g, "\n  "));
@@ -530,6 +561,11 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
+}
+
+function optionName(item) {
+  const info = item.params ? " · " + metricScope(item.params.spec) : "";
+  return item.category + " · " + item.name + info;
 }
 
 function option(value, label, selected) {
