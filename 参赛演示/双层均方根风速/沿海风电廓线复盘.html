@@ -2,272 +2,152 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>风场观测复盘</title><style>
 :root {
-  color-scheme:light;
-  --ink:#193746;
-  --secondary:#51666a;
-  --line:#cbd7d3;
-  --green:#0d645a;
-  --paper:#f3f5ee;
-  --white:#fffef9;
+  color-scheme: dark;
+  --bg: #07101e; --panel: #0d1d30; --border: #253d56; --ink: #edf6ff; --sub: #abc0d7;
+  --aqua: #64efdb; --sky: #83baff; --gold: #ffc381; --missing: #b4a4d5; --input: #081525;
+  font: 15px/1.55 "Segoe UI","Noto Sans SC","Microsoft YaHei",sans-serif;
+  background: var(--bg); color: var(--ink); font-variant-numeric: tabular-nums;
 }
-* {
-  box-sizing:border-box;
+* { box-sizing: border-box; }
+body { margin: 0; background: radial-gradient(ellipse 800px 450px at 72% 0,#11335475,transparent); }
+h1,h2,h3,p { margin: 0; overflow-wrap: anywhere; }
+h1 { margin: 9px 0; line-height: 1.24; font-size: clamp(24px,3vw,40px); letter-spacing: .02em; }
+h2 { font-size: 18px; margin-bottom: 9px; }
+h3 { font-size: 16px; margin: 12px 0 7px; }
+p { color: var(--sub); margin: 4px 0; }
+.mast,main { width: min(1170px,94vw); margin: auto; }
+.mast { display: flex; align-items: center; gap: 12px; justify-content: space-between; padding: 25px 2px 17px; }
+.mast > div { min-width: 0; }
+.brand { color: var(--aqua); font-size: 13px; letter-spacing: .08em; display: flex; align-items: center; gap: 9px; }
+.brand svg { height: 28px; width: 28px; }
+.brand small { font: 11px "Bahnschrift",sans-serif; letter-spacing: .17em; }
+#scope { margin-top: 6px; font-size: 14px; color: var(--ink); }
+#dataset,.note,.legend,#status { color: var(--sub); font-size: 13px; }
+main { display: grid; gap: 14px; padding-bottom: 44px; }
+.metrics,.columns { display: grid; gap: 14px; grid-template-columns: repeat(4,minmax(0,1fr)); }
+.columns { grid-template-columns: minmax(0,1fr) minmax(0,1.15fr); }
+.metric,.panel {
+  min-width: 0; padding: 17px 22px; border: 1px solid var(--border);
+  border-radius: 15px; background: var(--panel);
 }
-body {
-  margin:0;
-  background:var(--paper);
-  color:var(--ink);
-  font:16px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;
+.metric { display: grid; gap: 3px; padding-block: 13px; }
+.metric small { color: var(--sub); font-size: 14px; }
+.metric strong { font: 600 clamp(22px,2.4vw,34px)/1.2 "Bahnschrift","Segoe UI",sans-serif; overflow-wrap: anywhere; }
+#peak { color: var(--aqua); }
+#hits,#count { color: var(--gold); }
+.trace { width: 100%; height: 171px; display: block; cursor: crosshair; }
+.trace text { font-family: Consolas,monospace; }
+.legend,.actions,.axis,.panel-title { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; }
+.legend b { margin-right: 5px; }
+.panel-title { justify-content: space-between; margin-bottom: 4px; }
+.panel-title h2 { margin: 0; }
+.panel-title .note { margin: 0; }
+.axis { justify-content: space-between; margin-top: 8px; font-size: 13px; }
+.axis label { flex: 1 1 320px; display: flex; gap: 12px; justify-content: flex-start; align-items: center; flex-wrap: wrap; }
+.axis output { color: var(--aqua); font-weight: 600; }
+.axis input { min-width: 120px; margin: 0; flex: 1; accent-color: var(--aqua); cursor: pointer; }
+.controls { display: grid; gap: 10px; align-items: end; grid-template-columns: 1.4fr repeat(6,minmax(0,1fr)) .7fr; }
+.controls label,.actions label { display: grid; gap: 6px; color: var(--sub); font-size: 13px; min-width: 0; }
+.controls :is(select,input),.file {
+  border: 1px solid var(--border); background: var(--input); color: var(--ink); padding: 6px 9px;
+  min-width: 0; width: 100%; border-radius: 8px; height: 39px; font: inherit; font-size: 14px;
 }
-button,input,select {
-  font:inherit;
-}
-button,select,input {
-  color:var(--ink);
-}
+.actions { gap: 9px; margin-top: 14px; align-items: end; }
+.mast .actions { margin-top: 0; justify-content: flex-end; }
+.actions label { width: min(100%,360px); margin-right: auto; }
 button {
-  cursor:pointer;
+  height: auto; min-height: 39px; padding: 7px 14px; border: 1px solid var(--aqua); color: #07262f;
+  border-radius: 9px; background: var(--aqua); font: inherit; font-weight: 650; cursor: pointer;
 }
-button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible {
-  outline:3px solid #b16d27;
-  outline-offset:3px;
+button:not(.event) { white-space: nowrap; font-size: 14px; }
+.secondary,.event { background: var(--input); border-color: var(--border); color: var(--ink); }
+button:hover { filter: brightness(1.12); border-color: var(--aqua); }
+button:disabled,input:disabled { cursor: default; opacity: .44; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+#status { margin: 12px 0 0; color: var(--gold); }
+#status:empty { display: none; }
+#eventList { max-height: 281px; overflow: auto; display: grid; gap: 6px; scrollbar-width: thin; padding: 3px; }
+.event { display: grid; gap: 4px; text-align: left; font-size: 14px; overflow-wrap: anywhere; }
+.event[aria-pressed=true] { border-color: var(--aqua); background: #5cf4df11; }
+.event span { color: var(--sub); font-size: 13px; font-weight: normal; }
+#reading h3 { color: var(--aqua); }
+table { width: 100%; border-collapse: collapse; margin-block: 12px; font-size: 14px; }
+td,th { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; overflow-wrap: anywhere; }
+th { color: var(--sub); }
+summary { cursor: pointer; font-weight: bold; }
+details[open] summary { margin-bottom: 12px; color: var(--aqua); }
+pre { background: var(--input); padding: 16px; border-radius: 9px; max-height: 340px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; }
+@media(max-width: 1120px) {
+  .controls { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .metric { padding: 12px 14px; }
 }
-header {
-  background:#173b3f;
-  color:white;
-  border-bottom:4px solid #cca666;
+@media(max-width: 730px) {
+  :root { font-size: 14px; }
+  .mast { display: grid; padding-block: 17px 12px; }
+  .mast .actions { justify-content: flex-start; }
+  .metrics,.controls { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .columns { grid-template-columns: minmax(0,1fr); }
+  .columns .panel:last-child { order: -1; }
+  .metrics,main,.columns { gap: 9px; }
+  main { grid-template-columns: minmax(0,1fr); }
+  .panel { padding: 14px; }
+  .metric { padding: 12px; }
+  .metric small { font-size: 12px; }
+  .metric strong { font-size: 20px; }
+  .brand small { font-size: 9px; }
+  .legend { gap: 5px 12px; font-size: 12px; }
+  .actions { gap: 7px; }
+  button { padding-inline: 10px; }
+  .axis output { width: 100%; }
+  .axis input { flex-basis: 100%; }
+  .axis { gap: 0; }
+  .axis label { gap: 5px; }
+  #timeAxis { font-size: 11px; }
+  td,th { padding: 7px 3px; font-size: 12px; }
+  #checks table { table-layout: fixed; }
 }
-header>div,main {
-  max-width:1120px;
-  margin:auto;
-  padding:28px clamp(16px,4vw,48px);
+@page { margin: 13mm; }
+@media print {
+  :root { color-scheme: light; --bg: white; --panel: white; --border: #bdccd8; --ink: #182538; --sub: #304a61;
+    --aqua: #02655e; --gold: #a24610; --missing: #7c649b; --input: white; font-size: 10pt; }
+  body { background: white; }
+  .mast,main { display: block; width: 100%; padding: 0; }
+  .actions,.controls-panel,details,.axis input,.lab,.brand svg { display: none !important; }
+  #timeAxis { font-size: 10pt; }
+  .metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .columns { display: flex; flex-direction: column; gap: 0; }
+  .columns .panel:last-child { order: -1; }
+  .panel,.metrics { break-inside: avoid; margin-top: 8pt; }
+  .metric,.panel { border-radius: 0; padding: 9pt; }
+  .columns .panel:first-child { break-inside: auto; }
+  #eventList { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); max-height: none; overflow: visible; }
+  .event { break-inside: avoid; padding: 5pt; }
+  .metric strong { font-size: 14pt; }
 }
-header>div {
-  padding-top:35px;
-  padding-bottom:28px;
-}
-.brand {
-  font-size:13px;
-  letter-spacing:.12em;
-  color:#b7d5c6;
-  font-weight:650;
-}
-h1,h2,h3,p {
-  margin:0;
-}
-h1 {
-  font-size:clamp(1.6rem,4vw,2.75rem);
-  line-height:1.15;
-  margin:13px 0;
-}
-h2 {
-  font-size:1.18rem;
-}
-h3 {
-  font-size:1rem;
-}
-#dataset {
-  color:#d1e0d7;
-}
-#scope {
-  font-variant-numeric:tabular-nums;
-  color:#ddc398;
-  margin-top:4px;
-}
-.metrics {
-  display:grid;
-  grid-template-columns:repeat(4,1fr);
-  border-top:1px solid var(--ink);
-  border-bottom:1px solid var(--ink);
-  margin-bottom:20px;
-}
-.metric {
-  padding:14px 8px;
-  min-width:0;
-}
-.metric small,.legend,.note,label,.event span {
-  color:var(--secondary);
-}
-.metric strong {
-  display:block;
-  font:650 clamp(1.05rem,3vw,2rem)/1.4 "Segoe UI",sans-serif;
-  font-variant-numeric:tabular-nums;
-}
-.panel {
-  background:var(--white);
-  border:1px solid var(--line);
-  border-radius:10px;
-  padding:clamp(16px,3vw,25px);
-  margin-top:15px;
-}
-.controls {
-  display:flex;
-  align-items:end;
-  gap:10px 14px;
-  flex-wrap:wrap;
-  margin-top:12px;
-}
-label {
-  display:flex;
-  flex-direction:column;
-  gap:4px;
-  font-size:.83rem;
-}
-input,select {
-  max-width:100%;
-  border:1px solid #aabcb4;
-  border-radius:5px;
-  background:white;
-  padding:7px 8px;
-}
-input[type=number] {
-  width:96px;
-}
-input[disabled] {
-  opacity:.45;
-}
-button,.action {
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  border:1px solid var(--green);
-  border-radius:5px;
-  background:var(--green);
-  color:white;
-  padding:8px 13px;
-  font-weight:600;
-  cursor:pointer;
-}
-.secondary {
-  color:var(--green);
-  background:white;
-}
-.action input {
-  max-width:min(100%,240px);
-}
-.file {
-  max-width:100%;
-  font-size:.82rem;
-}
-#status {
-  min-height:1.5em;
-  color:var(--green);
-  margin:8px 0 0;
-}
-.legend,.note,.event span {
-  font-size:.85rem;
-}
-.legend {
-  display:flex;
-  gap:12px;
-  flex-wrap:wrap;
-}
-.legend b {
-  margin-right:4px;
-}
-.trace {
-  display:block;
-  width:100%;
-  height:150px;
-  cursor:crosshair;
-}
-#cursor {
-  width:100%;
-  accent-color:var(--green);
-  padding:0;
-}
-.columns {
-  display:grid;
-  grid-template-columns:1fr 1fr;
-  gap:16px;
-}
-.event {
-  background:transparent;
-  color:var(--ink);
-  border:0;
-  border-bottom:1px solid var(--line);
-  border-radius:0;
-  padding:11px 0;
-  display:grid;
-  justify-content:start;
-  text-align:left;
-  width:100%;
-}
-.event:hover {
-  color:var(--green);
-  background:#eef4ed;
-}
-#eventList {
-  max-height:315px;
-  overflow:auto;
-}
-#reading h3 {
-  font-family:Consolas,monospace;
-  color:var(--green);
-  margin:12px 0 4px;
-}
-table {
-  width:100%;
-  border-collapse:collapse;
-  margin-top:12px;
-}
-td,th {
-  text-align:left;
-  padding:7px 4px;
-  border-bottom:1px solid var(--line);
-  font-variant-numeric:tabular-nums;
-}
-th {
-  font-size:.83rem;
-}
-.actions {
-  display:flex;
-  align-items:center;
-  flex-wrap:wrap;
-  gap:15px;
-  margin-top:16px;
-}
-summary {
-  cursor:pointer;
-  font-weight:650;
-}
-pre {
-  overflow:auto;
-  background:#f2f5ef;
-  padding:12px;
-  font-size:.8rem;
-}
-details h3 {
-  margin:15px 0 4px;
-}
-@media(max-width:650px) {
-  .metrics {
-    grid-template-columns:repeat(2,minmax(0,1fr));
-  }
-  .columns {
-    grid-template-columns:1fr;
-    gap:0;
-  }
-  .controls>label {
-    flex:1 0 40%;
-  }
-  .controls input,.controls select {
-    width:100%;
-  }
-  .trace {
-    height:120px;
-  }
-}
-#sourceFile {overflow-wrap:anywhere}
 </style></head><body>
-<header><div><div class="brand">气象智创工厂 · 离线复盘应用</div><h1 id="title">风场观测复盘</h1><p id="dataset"></p><p id="scope"></p></div></header>
+<header class="mast"><div>
+<div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="a" x2="0.7" y2="1">
+      <stop stop-color="#cbfff4"/><stop offset=".53" stop-color="#52edda"/><stop offset="1" stop-color="#459aff"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#a)">
+    <path d="M4 19C10 5 25 1 37 8C23 5 21 24 4 19Z"/>
+    <path d="M2 25C23 31 27 5 43 14C27 14 22 42 2 25Z"/>
+    <path d="M7 34C24 39 31 16 46 21C39 26 25 51 7 34Z"/>
+    <path d="M21 43C31 42 40 29 45 28C42 40 31 46 21 43Z"/>
+  </g>
+</svg> 气象智创工厂 <small>OFFLINE &nbsp;/&nbsp; 离线复盘</small></div>
+<h1 id="title">风场观测复盘</h1><p id="dataset"></p><p id="scope"></p></div>
+<div class="actions"><button id="compare">对照实验</button><button class="secondary" id="replay">大屏回放</button><button class="secondary" id="reset">还原初始版本</button></div></header>
 <main><section class="metrics" aria-label="观测统计">
-<div class="metric"><small>有效 / 窗内时次</small><strong id="valid"></strong></div><div class="metric"><small>超阈时次</small><strong id="hits"></strong></div>
+<div class="metric"><small>有效 / 窗内时次</small><strong id="valid"></strong></div><div class="metric"><small>达阈时次</small><strong id="hits"></strong></div>
 <div class="metric"><small>连续事件</small><strong id="count"></strong></div><div class="metric"><small>窗内峰值</small><strong id="peak"></strong></div></section>
-<section class="panel"><h2>观测时序</h2><p class="note" id="coverage"></p><svg class="trace" id="trace" viewBox="0 0 720 122" preserveAspectRatio="none" role="img" aria-label="观测时序，可拖动下方滑块查看原始读数"></svg>
-<p class="legend"><span><b style="color:#0e7065">━</b>有效数值</span><span><b style="color:#ac591e">●</b>达到阈值</span><span><b style="color:#8e9599">╵</b>缺测</span><span><b style="color:#a95c27">┄</b>阈值</span></p>
-<label>证据时刻<input id="cursor" type="range" step="1"></label><p id="timeAxis" class="note"></p></section>
-<section class="panel"><h2>复盘条件</h2><form id="rules" class="controls">
+<section class="panel"><div class="panel-title"><h2>观测时序</h2><p class="note" id="coverage"></p></div><svg class="trace" id="trace" viewBox="0 0 720 122" preserveAspectRatio="none" role="img" aria-label="观测时序，可拖动下方滑块查看原始读数"></svg>
+<p class="legend"><span><b style="color:var(--aqua)">━</b>有效数值</span><span><b style="color:var(--gold)">●</b>达到阈值</span><span><b style="color:var(--missing)">╵</b>缺测</span><span><b style="color:var(--gold)">┄</b>阈值</span></p>
+<div class="axis"><label><output id="currentTime"></output><input aria-label="证据时刻" id="cursor" type="range" step="1"></label><p id="timeAxis" class="note"></p></div></section>
+<section class="panel controls-panel"><h2>复盘条件</h2><form id="rules" class="controls">
 <label>指标<select name="metric"><option value="vector_shear">矢量风切变</option><option value="wind_speed">水平风速</option></select></label>
 <label>高度 / 下层 m<input type="number" step="any" name="lower_m" list="heights" required></label>
 <label>上层 m<input type="number" step="any" name="upper_m" list="heights" required></label>
@@ -276,7 +156,8 @@ details h3 {
 <label>开始时分<input type="time" name="start_time"></label><label>结束时分<input type="time" name="end_time"></label>
 <button type="submit">重算</button><datalist id="heights"></datalist></form>
 <div class="actions"><label>更换 DBS 数据文件<input class="file" id="replace" type="file" accept=".json,application/json"></label>
-<button class="secondary" id="brief">下载值班简报</button></div><p id="status" role="status"></p></section>
+<button class="secondary" id="csv">逐时次 CSV</button>
+<button class="secondary" id="brief">下载值班简报</button><button class="secondary" id="print">打印复盘</button></div><p id="status" role="status"></p></section>
 <div class="columns"><section class="panel"><h2>连续事件</h2><div id="eventList"></div></section><section class="panel"><h2>原始读数</h2><div id="reading"></div></section></div>
 <details class="panel" id="checks"><summary>算法验算</summary><div class="actions"><button id="checkButton">重跑 5 项验算</button><span id="checkTotal" role="status"></span></div>
 <table><thead><tr><th>输入</th><th>预期</th><th>实算</th><th>结果</th></tr></thead><tbody id="checkRows"></tbody></table></details>
@@ -509,6 +390,513 @@ function verifyPhysics() {
       passed: limit.peak === 0.020 && limit.hitCount === 1 },
   ];
 }
+function compareRules({ bundle, spec, result, run, apply, action, name }) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "lab";
+  const style = document.createElement("style");
+  style.textContent = labStyle;
+  dialog.setAttribute("aria-labelledby", "lab-title");
+  dialog.innerHTML = `<div class="lab-body">
+    <header><div><small>WEATHER STUDIO &nbsp; / &nbsp; A + B</small><h2 id="lab-title">对照实验</h2></div>
+    <button type="button" data-close aria-label="关闭对照实验">×</button></header>
+    <p class="lab-source"></p>
+    <div class="lab-compare">
+      <div class="lab-card" data-base><strong>A　当前版本</strong><p></p><div></div></div>
+      <div class="lab-card" data-next><strong>B　试算</strong><p></p><div></div></div>
+    </div>
+    <canvas aria-label="两版逐时次取值和阈值线，点击任意时次可核对结果" tabindex="0"></canvas>
+    <div class="lab-read"><span></span><span>● 达阈　╱ 缺测　虚线为阈值</span></div>
+    <form>
+      <div class="lab-adjust">
+        <label><span data-unit></span><input name="threshold" type="number" step="any" required></label>
+        <input class="lab-slider" type="range" aria-label="滑动调整试算阈值">
+        <label>最少连续点数<input name="min_samples" type="number" min="1" step="1" required></label>
+      </div>
+      <div class="lab-layers">
+        <label>下层高度 m<select name="lower_m" required></select></label>
+        <label>上层高度 m<select name="upper_m"></select></label>
+        <label>开始时刻<input name="start_time" type="time"></label>
+        <label>结束时刻<input name="end_time" type="time"></label>
+      </div>
+      <p class="lab-change" role="status"></p>
+      <footer><button type="button" data-reset>恢复 A 的条件</button><button type="submit"></button></footer>
+    </form>
+  </div>`;
+  const q = selector => dialog.querySelector(selector);
+  const form = q("form"), inputs = form.elements, slider = q(".lab-slider");
+  const canvas = q("canvas"), readout = q(".lab-read span"), info = q(".lab-change");
+  const save = q("[type=submit]"), baseline = q("[data-base]"), trial = q("[data-next]");
+  const paired = spec.upper_m != null;
+  const keys = ["lower_m", "upper_m", "min_samples", "threshold", "start_time", "end_time"];
+  const format = n => n == null ? "缺测" : String(+n.toPrecision(5));
+  const clock = time => String(time).match(/(?:^|[ T])(\d\d:\d\d)/)?.[1] || String(time);
+  const unit = result.unit;
+  const rawMin = result.samples.reduce((min, s) => s.value == null ? min : Math.min(min, s.value), 0);
+  const span = Math.max(Math.abs(rawMin), Math.abs(spec.threshold), Math.abs(result.peak || 0)) || 1;
+  const step = Math.pow(10, Math.floor(Math.log10(span)) - 2);
+  slider.min = String(spec.metric === "formula" ? -Math.ceil(span * 1.5 / step) * step : 0);
+  slider.max = String(span * 1.6);
+  slider.step = String(step);
+  if (spec.metric !== "formula") inputs.threshold.min = "0";
+  inputs.upper_m.required = paired;
+  if (!paired) {
+    inputs.upper_m.parentElement.hidden = true;
+    inputs.lower_m.parentElement.firstChild.textContent = "高度 m";
+  }
+  for (const field of [inputs.lower_m, inputs.upper_m]) {
+    for (const h of bundle.heights) field.add(new Option(h, h));
+  }
+  q(".lab-source").textContent = name + " · " + (spec.formula_label || spec.title) + " · 同一份观测";
+  q("[data-unit]").textContent = "阈值 " + unit;
+  save.textContent = action;
+  let candidate, next, selected = result.peakIndex ?? 0, busy = false;
+
+  function summary(host, rule, data) {
+    const heights = rule.lower_m + (paired ? "–" + rule.upper_m : "") + " m";
+    host.querySelector("p").textContent = heights + "　≥ " + format(rule.threshold) + " " + unit +
+      "　连续 " + rule.min_samples + " 点　" + (rule.start_time || "00:00") + "–" + (rule.end_time || "23:59");
+    const stats = host.querySelector("div");
+    stats.replaceChildren();
+    const total = data.validCount + data.missingCount;
+    for (const [label, number] of [["有效时次", data.validCount + "/" + total],
+      ["达阈时次", data.validCount ? data.hitCount : "—"], ["连续事件", data.validCount ? data.events.length : "—"]]) {
+      const tile = document.createElement("span"), b = document.createElement("b");
+      b.textContent = number;
+      tile.append(b, label);
+      stats.append(tile);
+    }
+  }
+  const stamps = result.samples.map(s => s.timestampMs);
+  const timed = stamps.every((value, i) => Number.isFinite(value) && (!i || value > stamps[i - 1]));
+  const positions = stamps.map((value, i) => stamps.length === 1 ? .5 :
+    timed ? (value - stamps[0]) / (stamps.at(-1) - stamps[0]) : i / (stamps.length - 1));
+  const closest = fraction => positions.reduce((best, pos, i) =>
+    Math.abs(pos - fraction) < Math.abs(positions[best] - fraction) ? i : best, 0);
+
+  function draw() {
+    if (!next || !dialog.open) return;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = w * ratio; canvas.height = h * ratio;
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    const pad = 28, gap = 8, rowH = (h - 26 - gap) / 2, n = bundle.times.length;
+    const x = i => pad + (w - pad * 2) * positions[i];
+    const lo = Math.min(rawMin, spec.threshold, candidate.threshold,
+      next.samples.reduce((min, s) => s.value == null ? min : Math.min(min, s.value), 0));
+    const hi = Math.max(0, result.peak ?? 0, next.peak ?? 0, spec.threshold, candidate.threshold);
+    const display = [];
+    function trace(series, rule, row, color) {
+      const bottom = (row + 1) * (rowH + gap) - gap, top = bottom - rowH;
+      const y = value => bottom - 6 - (rowH - 16) * (value - lo) / (hi - lo || 1);
+      ctx.fillStyle = "#081629"; ctx.fillRect(pad, top, w - 2 * pad, rowH);
+      ctx.font = "bold 14px Segoe UI,sans-serif";
+      ctx.fillStyle = color; ctx.fillText(row ? "B" : "A", 4, top + rowH / 2 + 6);
+      ctx.strokeStyle = "#ffb465"; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(pad, y(rule.threshold)); ctx.lineTo(w - pad, y(rule.threshold)); ctx.stroke();
+      ctx.setLineDash([]); ctx.strokeStyle = color; ctx.lineWidth = 1.7; ctx.lineJoin = "round";
+      ctx.beginPath();
+      let prev = null;
+      for (const s of series.samples) {
+        const left = x(s.index);
+        if (!s.eligible || s.value === null) {
+          ctx.fillStyle = s.eligible ? "#baa7e766" : "#071120d0";
+          const size = (w - 2 * pad) / Math.max(1, n - 1);
+          const start = Math.max(pad, left - size / 2);
+          ctx.fillRect(start, top, Math.min(w - pad, left + size / 2) - start, rowH);
+          prev = null;
+          continue;
+        }
+        if (prev && s.contiguous) ctx.lineTo(left, y(s.value));
+        else ctx.moveTo(left, y(s.value));
+        ctx.fillStyle = color; ctx.fillRect(left - 1, y(s.value) - 1, 2, 2);
+        prev = s;
+      }
+      ctx.stroke();
+      for (const s of series.samples) {
+        if (s.hit) {
+          ctx.beginPath(); ctx.arc(x(s.index), y(s.value), 2.5, 0, Math.PI * 2);
+          ctx.fillStyle = "#ffc47d"; ctx.fill();
+        }
+      }
+      const point = series.samples[selected];
+      display.push(!point?.eligible ? "窗外" : format(point.value));
+      if (point?.value != null) {
+        ctx.beginPath(); ctx.arc(x(selected), y(point.value), 4.3, 0, Math.PI * 2);
+        ctx.fillStyle = "#fff"; ctx.fill();
+      }
+    }
+    trace(result, spec, 0, "#78afff");
+    trace(next, candidate, 1, "#5cf0d2");
+    ctx.fillStyle = "#e0eaffbd"; ctx.fillRect(x(selected), 0, 1.3, h - 25);
+    ctx.font = "12px Consolas,monospace"; ctx.textAlign = "center";
+    const marks = Math.min(n - 1, w < 580 ? 3 : 6);
+    let lastTick = -100;
+    for (let j = 0; j <= marks; j++) {
+      const index = closest(j / (marks || 1));
+      if (x(index) - lastTick < 48 || (j < marks && w - pad - x(index) < 48)) continue;
+      lastTick = x(index);
+      ctx.fillText(clock(bundle.times[index]), x(index), h - 5);
+    }
+    readout.textContent = bundle.times[selected] + "　A " + display[0] + "　B " + display[1] + "　" + unit;
+  }
+  function recalculate() {
+    save.disabled = true;
+    if (!form.checkValidity()) {
+      info.textContent = "请检查数字和时窗。";
+      return;
+    }
+    const proposal = { ...spec };
+    for (const key of keys) {
+      const field = inputs[key];
+      if (key === "upper_m" && !paired) continue;
+      proposal[key] = field.type === "time" ? field.value : Number(field.value);
+    }
+    slider.value = proposal.threshold;
+    try {
+      next = run(bundle, proposal);
+      candidate = proposal;
+      summary(trial, candidate, next);
+      let added = 0, removed = 0, common = 0;
+      for (const b of next.samples) {
+        const a = result.samples[b.index];
+        if (a.value === null || b.value === null) continue;
+        common++;
+        if (b.hit && !a.hit) added++;
+        if (a.hit && !b.hit) removed++;
+      }
+      info.textContent = !next.validCount ? "B 没有有效观测，无法判断达阈情况。"
+        : common ? "两版共同有效 " + common + " 个时次。B 新增 " + added + " 个达阈时次，减少 " + removed +
+          " 个。缺测中断连续事件。"
+        : "两版没有共同有效的时次，无法逐点比较。";
+      draw();
+      save.disabled = busy || keys.every(key => candidate[key] === spec[key]);
+    } catch (error) {
+      info.textContent = error.message + " 图表保留上次有效试算。";
+    }
+  }
+  function reset() {
+    for (const key of keys) inputs[key].value = spec[key] ?? "";
+    recalculate();
+  }
+  canvas.onpointerdown = event => {
+    const rect = canvas.getBoundingClientRect();
+    selected = closest((event.clientX - rect.left - 28) / (rect.width - 56));
+    draw();
+  };
+  canvas.onkeydown = event => {
+    if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    selected = Math.max(0, Math.min(bundle.times.length - 1, selected + (event.key === "ArrowRight" ? 1 : -1)));
+    draw();
+  };
+  form.oninput = event => {
+    if (event.target === slider) inputs.threshold.value = String(+Number(slider.value).toPrecision(10));
+    recalculate();
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    recalculate();
+    if (save.disabled || busy) return;
+    busy = true; save.disabled = true;
+    try {
+      await apply(candidate, next);
+      dialog.close();
+    } catch (error) {
+      info.textContent = error.message;
+    } finally { busy = false; save.disabled = !form.checkValidity(); }
+  };
+  q("[data-reset]").onclick = reset;
+  q("[data-close]").onclick = () => dialog.close();
+  const observer = new ResizeObserver(draw);
+  dialog.onclose = () => { observer.disconnect(); dialog.remove(); };
+  dialog.append(style);
+  document.body.append(dialog);
+  dialog.showModal();
+  summary(baseline, spec, result);
+  reset();
+  observer.observe(canvas);
+  return dialog;
+}
+function replayObservations({ spec, result, name, selected, onSelect }) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "obs-replay";
+  dlg.setAttribute("aria-labelledby", "obs-title");
+  dlg.innerHTML = `<div class="obs-shell">
+    <div class="obs-top">
+      <div><div class="obs-label">WEATHER STUDIO　 /　观测回放</div><h2 id="obs-title"></h2></div>
+      <button data-back autofocus>退出回放</button>
+    </div>
+    <div class="obs-desc"></div>
+    <div class="obs-figures"></div>
+    <div class="obs-content">
+      <div class="obs-plot">
+        <div class="obs-row"><strong data-segment></strong><span data-status></span></div>
+        <canvas aria-label="指标时序，点击选取时次，虚线表示阈值"></canvas>
+        <div class="obs-legend"><span>● 达阈</span><span>◆ 缺测</span><span>┄ 阈值</span><span data-index></span></div>
+      </div>
+      <div class="obs-detail">
+        <div class="obs-label">原始观测</div>
+        <div data-time></div>
+        <div data-value></div>
+        <div data-table></div>
+      </div>
+    </div>
+    <div class="obs-controls">
+      <button data-prev title="PageUp">上一事件</button>
+      <button data-play></button>
+      <button data-next title="PageDown">下一事件</button>
+      <input type="range" aria-label="逐时次回放" min="0" step="1">
+      <button data-long>最长事件</button>
+      <button data-peak>窗内峰值</button>
+    </div>
+  </div>`;
+  const style = document.createElement("style");
+  style.textContent = replayStyle;
+  dlg.append(style);
+  const q = selector => dlg.querySelector(selector);
+  const put = (selector, text) => { q(selector).textContent = text; };
+  const { samples, events, validCount, hitCount, missingCount, peak, peakIndex, unit } = result;
+  const visible = samples.filter(s => s.eligible);
+  const count = visible.length;
+  const longest = events.reduce((best, event) => !best || event.count > best.count ? event : best, null);
+  const slider = q("input");
+  const canvas = q("canvas");
+  const clock = text => String(text).match(/(?:^|[T ])(\d\d:\d\d)(?::00)?/)?.[1] || String(text);
+  const quantity = n => n == null ? "—" : n.toFixed(spec.metric === "wind_speed" ? 2 : 5);
+  const heights = spec.upper_m == null || spec.metric === "wind_speed"
+    ? spec.lower_m + " m" : spec.lower_m + "–" + spec.upper_m + " m";
+  const windowLabel = (spec.start_time || "00:00") + "–" + (spec.end_time || "23:59");
+  const metric = { wind_speed: "水平风速", vector_shear: "矢量风切变", formula: spec.formula_label }[spec.metric];
+  put("#obs-title", spec.title || metric + "复盘");
+  put(".obs-desc", [name, heights, windowLabel, metric + " ≥ " + spec.threshold + " " + unit,
+    "至少连续 " + (spec.min_samples ?? 1) + " 点"].join("　·　"));
+  for (const [label, value] of [["有效时次", validCount + "/" + count], ["达阈时次", validCount ? hitCount : "—"],
+    ["连续事件", validCount ? events.length : "—"], ["窗内峰值 " + unit, quantity(peak)]]) {
+    const tile = document.createElement("div"), figure = document.createElement("b");
+    figure.textContent = value;
+    tile.append(label, figure);
+    q(".obs-figures").append(tile);
+  }
+
+  const span = count ? visible.at(-1).timestampMs - visible[0].timestampMs : 0;
+  const timed = span > 0 && visible.every((s, i) => Number.isFinite(s.timestampMs)
+    && (!i || s.timestampMs > visible[i - 1].timestampMs));
+  const fractions = visible.map((s, i) => timed ? (s.timestampMs - visible[0].timestampMs) / span
+    : count > 1 ? i / (count - 1) : 0.5);
+  const initial = selected ?? longest?.peakIndex ?? peakIndex;
+  let pos = Math.max(0, visible.findIndex(s => s.index === initial));
+  let timer = 0;
+  slider.max = Math.max(0, count - 1);
+  slider.disabled = q("[data-play]").disabled = count < 2;
+  q("[data-prev]").disabled = q("[data-next]").disabled = q("[data-long]").disabled = !events.length;
+  q("[data-peak]").disabled = peakIndex == null;
+  let low = Math.min(0, spec.threshold), high = Math.max(0, spec.threshold);
+  for (const s of visible) {
+    if (s.value === null) continue;
+    low = Math.min(low, s.value);
+    high = Math.max(high, s.value);
+  }
+  const range = high - low || 1;
+  const pad = 17;
+
+  function draw() {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    const scale = Math.min(3, window.devicePixelRatio || 1);
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    const c = canvas.getContext("2d");
+    c.scale(scale, scale);
+    const x = i => pad + fractions[i] * (w - 2 * pad);
+    const y = value => 28 + (high - value) / range * (h - 69);
+    const line = (x1, y1, x2, y2, color, width = 1) => {
+      c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2);
+      c.strokeStyle = color; c.lineWidth = width; c.stroke();
+    };
+    const dot = (i, radius, color) => {
+      c.beginPath(); c.arc(x(i), y(visible[i].value), radius, 0, Math.PI * 2);
+      c.fillStyle = color; c.fill();
+    };
+    c.font = (w < 550 ? 12 : 16) + "px Consolas, monospace";
+    c.textAlign = "center";
+    for (let i = 0; i <= 4; i++) {
+      const row = y(high - range * i / 4);
+      line(pad, row, w - pad, row, "#284058");
+    }
+    if (!count || missingCount === count) {
+      c.fillStyle = "#c2d6e9";
+      c.fillText(count ? "无有效观测，无法判定" : "该时窗没有采样", w / 2, h / 2);
+      return;
+    }
+    const bottom = y(low);
+    const gold = "#ffbd6a", cyan = "#50f5dd";
+    const current = visible[pos].index;
+    const active = events.find(e => e.startIndex <= current && current <= e.endIndex);
+    if (active) {
+      const left = x(pos - (current - active.startIndex)), right = x(pos + (active.endIndex - current));
+      c.fillStyle = "#ffb85617";
+      c.fillRect(left - 6, 7, right - left + 12, bottom);
+      line(left - 6, 7, right + 6, 7, gold, 3);
+    }
+    c.setLineDash([7, 5]);
+    line(pad, y(spec.threshold), w - pad, y(spec.threshold), gold, 1.6);
+    c.setLineDash([]);
+    c.fillStyle = gold;
+    c.textAlign = "right";
+    c.fillText(String(spec.threshold) + " " + unit, w - pad, y(spec.threshold) - 9);
+    const gradient = c.createLinearGradient(0, 28, 0, bottom);
+    gradient.addColorStop(0, "#22d6bf4a"); gradient.addColorStop(1, "#098ab709");
+    let nextLabel = 0;
+    const sameDay = String(visible[0].time).slice(0, 10) === String(visible.at(-1).time).slice(0, 10);
+    visible.forEach((s, i) => {
+      const col = x(i);
+      if (col > nextLabel && w - col > 28) {
+        c.textAlign = i ? "center" : "left";
+        c.fillStyle = "#b0cbdf";
+        const day = String(s.time).match(/^\d{4}-(\d\d-\d\d)/)?.[1];
+        c.fillText((!sameDay && day ? day + " " : "") + clock(s.time), col, h - 10);
+        nextLabel = col + (sameDay ? 82 : 144);
+      }
+      if (s.value === null) {
+        c.fillStyle = "#cc93bd";
+        c.save(); c.translate(col, bottom - 6); c.rotate(Math.PI / 4); c.fillRect(-3, -3, 6, 6); c.restore();
+        return;
+      }
+      const prev = visible[i - 1];
+      if (s.contiguous && prev && prev.index + 1 === s.index && prev.value !== null) {
+        const start = x(i - 1), sy = y(prev.value);
+        c.beginPath(); c.moveTo(start, bottom); c.lineTo(start, sy); c.lineTo(col, y(s.value)); c.lineTo(col, bottom);
+        c.fillStyle = gradient; c.fill();
+        line(start, sy, col, y(s.value), cyan, w > 500 ? 2.6 : 1.8);
+      }
+      if (s.hit || !prev || prev.value === null || !s.contiguous) dot(i, s.hit ? 4 : 3, s.hit ? gold : cyan);
+    });
+    line(x(pos), 5, x(pos), bottom + 6, "#dbefff", 1.5);
+    if (visible[pos].value !== null) {
+      dot(pos, 13, "#99ffec49"); dot(pos, 7, "#ffffff"); dot(pos, 4, "#0b685e");
+    }
+  }
+
+  function stop() {
+    clearInterval(timer);
+    timer = 0;
+    put("[data-play]", "播放");
+  }
+
+  function show(i) {
+    pos = Math.min(Math.max(0, i), Math.max(0, count - 1));
+    slider.value = pos;
+    const sample = visible[pos];
+    const active = sample && events.find(e => e.startIndex <= sample.index && sample.index <= e.endIndex);
+    const tag = !sample ? "无采样" : sample.value === null ? "无法判定" : sample.hit ? "达阈" : "未达阈";
+    put("[data-segment]", active ? "事件 " + (events.indexOf(active) + 1) + "　" +
+      clock(samples[active.startIndex].time) + "–" + clock(samples[active.endIndex].time) + "　" + active.count + " 点"
+      : !sample ? "当前时窗" : sample.hit ? "连续点数不足" : "观测时序");
+    put("[data-status]", tag);
+    q("[data-status]").classList.toggle("obs-hit", !!sample?.hit);
+    put("[data-time]", sample?.time || "—");
+    put("[data-value]", sample?.value == null ? "—" : quantity(sample.value) + " " + unit);
+    put("[data-index]", count ? (pos + 1) + " / " + count : "");
+    const table = q("[data-table]");
+    table.replaceChildren();
+    for (const reading of sample?.readings || []) {
+      const row = document.createElement("div");
+      const speed = reading.wind == null ? "风速缺测" : reading.wind + " m/s";
+      const direction = reading.dir == null ? "风向缺测" : "来向 " + reading.dir + "°";
+      for (const text of [reading.height + " m", speed, direction]) {
+        const cell = document.createElement("span");
+        cell.textContent = text;
+        row.append(cell);
+      }
+      table.append(row);
+    }
+    slider.setAttribute("aria-valuetext", (sample?.time || "") + " " + tag);
+    draw();
+  }
+
+  function seek(index) {
+    stop();
+    const target = visible.findIndex(s => s.index === index);
+    if (target >= 0) show(target);
+  }
+
+  function skip(direction) {
+    if (!events.length) return;
+    const index = visible[pos].index;
+    const event = direction > 0 ? events.find(e => e.startIndex > index) || events[0]
+      : [...events].reverse().find(e => e.endIndex < index) || events.at(-1);
+    seek(event.peakIndex);
+  }
+
+  q("[data-back]").onclick = () => dlg.close();
+  q("[data-prev]").onclick = () => skip(-1);
+  q("[data-next]").onclick = () => skip(1);
+  q("[data-long]").onclick = () => seek(longest.peakIndex);
+  q("[data-peak]").onclick = () => seek(peakIndex);
+  q("[data-play]").onclick = () => {
+    if (timer) return stop();
+    if (pos === count - 1) show(0);
+    put("[data-play]", "暂停");
+    timer = setInterval(() => {
+      show(pos + 1);
+      if (pos >= count - 1) stop();
+    }, 620);
+  };
+  slider.oninput = () => { stop(); show(Number(slider.value)); };
+  canvas.onpointerdown = event => {
+    if (!count) return;
+    const fraction = (event.clientX - canvas.getBoundingClientRect().left - pad) / (canvas.clientWidth - pad * 2);
+    stop();
+    show(fractions.reduce((best, f, i) => Math.abs(f - fraction) < Math.abs(fractions[best] - fraction) ? i : best, 0));
+  };
+  dlg.onkeydown = event => {
+    if (event.altKey || event.metaKey || event.ctrlKey || !count) return;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      stop();
+      show(pos + (event.key === "ArrowRight" ? 1 : -1));
+    } else if (event.key === "PageDown" || event.key === "PageUp") {
+      skip(event.key === "PageDown" ? 1 : -1);
+    } else return;
+    event.preventDefault();
+  };
+  const observer = new ResizeObserver(draw);
+  dlg.onclose = () => {
+    stop();
+    observer.disconnect();
+    dlg.remove();
+    if (visible[pos]) onSelect(visible[pos].index);
+  };
+  document.body.append(dlg);
+  dlg.showModal();
+  stop();
+  show(pos);
+  observer.observe(canvas);
+  return dlg;
+}
+const replayStyle = "\nbody:has(dialog.obs-replay[open]) { overflow: hidden; }\ndialog.obs-replay {\n  padding: 0; margin: 0; border: 0; border-radius: 0; inset: 0; width: 100%; max-width: none;\n  height: 100%; max-height: none; overflow: auto; color: #ecf6ff;\n  font: clamp(15px,1.32vw,23px)/1.45 \"Segoe UI\", \"Microsoft YaHei UI\", sans-serif;\n  font-variant-numeric: tabular-nums;\n  background: radial-gradient(ellipse at 75% 10%, #103251 0, transparent 48%), #050d19;\n}\n.obs-replay::backdrop { background: #050d19; }\n.obs-replay * { box-sizing: border-box; }\n.obs-shell {\n  display: flex; flex-direction: column; gap: clamp(12px,2.1vh,30px); margin: auto;\n  padding: clamp(20px,3.8vh,54px) clamp(18px,4vw,95px); height: 100%; max-width: 2300px;\n}\n.obs-top, .obs-row, .obs-legend, .obs-controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; }\n.obs-label { color: #66ead8; font-size: .74em; font-weight: 650; letter-spacing: .17em; }\n.obs-replay #obs-title { margin: 5px 0 0; font-size: clamp(24px,2.6vw,55px); line-height: 1.2; color: inherit; overflow-wrap: anywhere; }\n.obs-desc,.obs-legend { color: #aac2dc; font-size: .92em; }\n.obs-desc { overflow-wrap: anywhere; }\n.obs-figures, .obs-content { display: grid; gap: clamp(10px,1.2vw,23px); }\n.obs-figures { grid-template-columns: repeat(4,minmax(0,1fr)); }\n.obs-figures > div,.obs-plot,.obs-detail {\n  border-radius: 18px; background: #0d1c2eeb; border: 1px solid #284157; min-width: 0;\n  padding: clamp(14px,1.42vw,32px);\n}\n.obs-figures > div { color: #b3c9de; padding-block: .84em; }\n.obs-figures b, .obs-detail [data-value] {\n  display: block; color: #f4fbff; font: 620 clamp(28px,3.4vw,68px)/1.1 Bahnschrift, \"Segoe UI\", sans-serif;\n  margin-top: 6px; overflow-wrap: anywhere;\n}\n.obs-figures > div:nth-child(2) b,.obs-figures > div:nth-child(3) b,.obs-row .obs-hit { color: #ffbf72; }\n.obs-content { grid-template-columns: minmax(0,2.05fr) minmax(320px,1fr); grid-template-rows: minmax(0,1fr); flex: 1; min-height: 310px; }\n.obs-plot { display: flex; flex-direction: column; gap: 9px; }\n.obs-row { flex-wrap: wrap; }\n.obs-row strong { font-size: 1.1em; }\n.obs-row [data-status] { font-weight: 600; padding: 4px 12px; background: #173049; border-radius: 9px; }\n.obs-replay canvas { display: block; width: 100%; flex: 1; height: 0; contain: size; min-height: 148px; cursor: crosshair; }\n.obs-legend { justify-content: flex-start; font-size: .84em; }\n.obs-legend span:first-child, .obs-legend span:nth-child(3) { color: #ffbf72; }\n.obs-legend span:nth-child(2) { color: #d9aed4; }\n.obs-legend [data-index] { margin-left: auto; }\n.obs-detail { display: grid; align-content: center; gap: .81em; background: linear-gradient(152deg,#113751,#0a1829 94%); }\n.obs-detail [data-time] { font-size: 1.18em; }\n.obs-detail [data-value] { color: #7af7e3; margin: 0 0 .2em; font-size: clamp(28px,2.56vw,58px); }\n.obs-detail [data-table] > div { padding: .69em 0; border-top: 1px solid #33526b; display: flex; flex-wrap: wrap; align-items: baseline; gap: .5em; }\n.obs-detail [data-table] span:first-child { color: #a7c4df; }\n.obs-detail [data-table] span:nth-child(2) { font-size: 1.15em; font-weight: 600; }\n.obs-detail [data-table] span:last-child { margin-left: auto; color: #c8d9ec; font-size: .88em; }\n.obs-replay button {\n  background: #10233a; color: #eaf4ff; border: 1px solid #35506c; border-radius: .6em;\n  padding: .6em 1em; font: 550 .92em/1.38 \"Segoe UI\", \"Microsoft YaHei UI\", sans-serif;\n  white-space: nowrap; min-height: 44px; cursor: pointer;\n}\n.obs-replay button[data-play] { background: #60ecd7; color: #021819; border-color: transparent; padding-inline: 1.72em; }\n.obs-replay button:hover:enabled { border-color: #6df6e0; }\n.obs-replay button:disabled { opacity: .48; cursor: default; }\n.obs-replay :focus-visible { outline: 2px solid #70f0da; outline-offset: 3px; }\n.obs-controls input { flex: 1; min-width: 0; cursor: pointer; accent-color: #6df6e0; padding: 0; background: transparent; border: 0; }\n@media(max-width: 900px) {\n  .obs-content { grid-template-columns: 1fr; grid-template-rows: auto; min-height: auto; }\n  .obs-figures { grid-template-columns: repeat(2,minmax(0,1fr)); }\n  .obs-controls { display: grid; gap: 8px; grid-template-columns: repeat(6, minmax(0, 1fr)); }\n  .obs-controls input { grid-column: 1/-1; width: 100%; grid-row: 1; height: 30px; }\n  .obs-controls button { grid-column: span 2; padding-inline: 3px; }\n  .obs-controls button[data-long], .obs-controls button[data-peak] { grid-column: span 3; }\n  .obs-shell { padding: 16px 12px; height: auto; min-height: 100%; }\n  .obs-detail { gap: 6px; }\n  .obs-figures b { font-size: clamp(21px,5.3vw,34px); }\n  .obs-replay canvas { min-height: 176px; }\n  .obs-legend { font-size: 12px; gap: 8px; }\n  .obs-replay .obs-controls button[data-play] { padding-inline: 3px; }\n}\n";
+function sampleCsv(name, spec, result) {
+  const escape = value => {
+    let text = String(value ?? "");
+    if (typeof value === "string" && /^\s*[=+\-@]/.test(value)) text = "'" + text;
+    return '"' + text.replaceAll('"', '""') + '"';
+  };
+  const rows = [["数据集", "观测时间", "指标", "单位", "阈值", "最少连续点数", "下层 m", "风速 m/s", "风向 °",
+    "上层 m", "上层风速 m/s", "上层风向 °", "计算值", "判定", "事件序号"]];
+  const metric = spec.formula_label || (spec.metric === "vector_shear" ? "矢量风切变" : "水平风速");
+  let e = 0;
+  for (const s of result.samples) {
+    if (!s.eligible) continue;
+    while (result.events[e]?.endIndex < s.index) e++;
+    const [a, b] = s.readings;
+    rows.push([name, s.time, metric, result.unit, spec.threshold, spec.min_samples, a.height, a.wind, a.dir,
+      b?.height, b?.wind, b?.dir, s.value, s.value == null ? "缺测" : s.hit ? "达阈" : "未达阈",
+      result.events[e]?.startIndex <= s.index ? e + 1 : ""]);
+  }
+  return "\uFEFF" + rows.map(row => row.map(escape).join(",")).join("\r\n") + "\r\n";
+}
+const labStyle = "\nbody:has(dialog.lab[open]) { overflow: hidden; }\ndialog.lab {\n  width: min(990px, 95vw); max-width: none; max-height: 94dvh; background: #0b192b; color: #e8f4ff;\n  border: 1px solid #314c69; padding: 0; margin: auto; border-radius: 20px; box-shadow: 0 26px 110px #0009;\n  font: 15px/1.5 \"Segoe UI\", \"Noto Sans SC\", \"Microsoft YaHei\", sans-serif; font-variant-numeric: tabular-nums;\n  color-scheme: dark; overscroll-behavior: contain; overflow: auto;\n}\n.lab::backdrop { background: #020714c7; backdrop-filter: blur(8px); }\n.lab-body { padding: clamp(18px,2vw,32px); }\n.lab [hidden] { display: none !important; }\n.lab h2, .lab p { margin: 0; }\n.lab h2 { font-size: 26px; color: white; }\n.lab small { color: #62f0dd; font: 11px \"Bahnschrift\",sans-serif; letter-spacing: .21em; }\n.lab header, .lab footer, .lab-read, .lab-card > div {\n  display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;\n}\n.lab header { padding: 0; background: none; border: 0; }\n.lab header > div { margin: 0; padding: 0; }\n.lab button {\n  background: #122c45; border: 1px solid #3c5672; color: #ebf5ff; border-radius: 9px;\n  padding: 10px 16px; font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer;\n}\n.lab button:hover { border-color: #5cf0d2; }\n.lab [data-close] { font-size: 24px; padding: 0 10px; }\n.lab button[type=submit] { font-weight: bold; color: #062623; background: #5cf0d2; }\n.lab button:disabled { opacity: .5; cursor: default; }\n.lab-source, .lab-card p, .lab-read, .lab label { font-size: 13px; color: #b5cade; }\n.lab-source { overflow-wrap: anywhere; }\n.lab-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 17px 0; }\n.lab-card {\n  background: linear-gradient(118deg,#142e4e,#0f2139); padding: 14px 19px; border-radius: 13px;\n  border: 1px solid #29476a; color: #88bbff;\n}\n.lab-card[data-next] { background: linear-gradient(118deg,#10363f,#0b2537); color: #5cf0d2; border-color: #236068; }\n.lab-card p { font-size: 12px; margin: 3px 0 10px; overflow-wrap: anywhere; }\n.lab-card span { display: grid; gap: 2px; font-size: 12px; color: #b6cde5; }\n.lab-card b { font: 600 clamp(19px,2.4vw,32px)/1.15 \"Bahnschrift\",\"Segoe UI\",sans-serif; color: #fff; }\n.lab-card[data-next] b { color: #79f9de; }\n.lab canvas { display: block; width: 100%; height: clamp(148px,23vh,252px); cursor: crosshair; }\n.lab-read { margin: 4px 0 16px; gap: 4px; }\n.lab-read span:first-child { color: #f1f6ff; }\n.lab label { display: grid; gap: 5px; min-width: 0; }\n.lab input, .lab select {\n  box-sizing: border-box; width: 100%; min-width: 0; font-size: 15px; padding: 6px 10px;\n  color: #fff; background: #071527; border: 1px solid #385471; border-radius: 8px; height: 39px;\n}\n.lab input[type=range] { cursor: pointer; padding: 0; accent-color: #60ecd5; }\n.lab-adjust, .lab-layers { display: grid; align-items: end; gap: 16px; }\n.lab-adjust { grid-template-columns: 1fr 3fr 1fr; }\n.lab-layers { grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); margin: 12px 0; }\n.lab p.lab-change { margin: 16px 0; padding: 10px 14px; border-radius: 8px; background: #172d43; color: #dcefff; font-size: 14px; }\n@media (min-width:651px) and (max-height:840px) {\n  .lab-body { padding: 15px 22px; }\n  .lab header > div { display: flex; align-items: center; gap: 15px; }\n  .lab h2 { font-size: 23px; order: -1; }\n  .lab-compare { margin: 10px 0; }\n  .lab-card { padding: 10px 16px; }\n  .lab-card p { margin: 2px 0 4px; }\n  .lab-read { margin-bottom: 8px; }\n  .lab canvas { height: clamp(112px,20vh,168px); }\n  .lab p.lab-change { margin: 10px 0; padding: 8px 12px; }\n}\n@media (max-width: 650px) {\n  .lab header > div { display: flex; align-items: center; gap: 10px; }\n  .lab h2 { font-size: 20px; order: -1; }\n  .lab small { font-size: 9px; }\n  .lab footer { position: sticky; bottom: 0; padding: 10px 0; background: #0b192bf5; }\n  .lab p.lab-change { font-size: 13px; margin: 8px 0 0; }\n  .lab-read { margin: 3px 0 5px; }\n  .lab-body { padding: 14px; }\n  .lab-compare { gap: 8px; grid-template-columns: 1fr; margin: 9px 0; }\n  .lab-card { padding: 9px 14px; }\n  .lab-card p { margin: 0 0 5px; }\n  .lab-card b { font-size: 20px; }\n  .lab-card span { display: flex; flex-direction: column; }\n  .lab canvas { height: 130px; }\n  .lab-adjust,.lab-layers { grid-template-columns: 1fr 1fr; gap: 8px; }\n  .lab input.lab-slider { grid-column: 1 / -1; grid-row: 2; height: 28px; }\n  .lab-read, .lab-source { font-size: 11px; }\n  .lab button { padding: 9px; font-size: 13px; }\n}\n";
 function mountReport(run, verify, initialSpec, firstBundle, metadata) {
   const byId = id => document.getElementById(id);
   const form = byId("rules");
@@ -552,8 +940,9 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
   }
 
   function metricControls(metric) {
-    field("upper_m").disabled = metric === "wind_speed";
-    field("upper_m").required = metric === "vector_shear";
+    const paired = metric === "vector_shear" || (metric === "formula" && formulaSpec?.upper_m != null);
+    field("upper_m").disabled = !paired;
+    field("upper_m").required = paired;
     field("threshold").min = metric === "formula" ? "" : "0";
     byId("thresholdUnit").textContent = units[metric];
   }
@@ -577,7 +966,13 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
     const sample = result.samples[index];
     const box = byId("reading");
     box.replaceChildren();
+    byId("currentTime").textContent = sample ? sample.time + "　" + quantity(sample.value) : "无采样";
+    byId("eventList").querySelectorAll("button").forEach((button, i) => {
+      const event = result.events[i];
+      button.setAttribute("aria-pressed", String(!!sample && index >= event.startIndex && index <= event.endIndex));
+    });
     if (!sample) {
+      drawTrace();
       box.append(element("p", "当前时窗没有可回看的采样点。"));
       return;
     }
@@ -611,7 +1006,12 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
     if (!inWindow.length) return;
     const width = Math.max(240, Math.round(plot.getBoundingClientRect().width));
     plot.setAttribute("viewBox", "0 0 " + width + " 138");
-    const left = 48, right = width - 12, top = 11, bottom = 104;
+    const tickLabel = value => {
+      const digits = spec.metric === "wind_speed" ? 1 : 3;
+      const fixed = value.toFixed(digits);
+      return fixed.length > 7 || (value && +fixed === 0) ? value.toExponential(1) : fixed;
+    };
+    const left = 61, right = width - 12, top = 11, bottom = 104;
     const byTime = inWindow.every((s, i) => Number.isFinite(s.timestampMs) &&
       (i === 0 || s.timestampMs > inWindow[i - 1].timestampMs));
     const axisValue = s => byTime ? s.timestampMs : s.index;
@@ -626,23 +1026,29 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
     const yMax = maximum + padding;
     const y = v => bottom - (bottom - top) * (v - yMin) / (yMax - yMin);
     function label(value, px, py, anchor) {
-      const text = svg("text", { x: px, y: py, "text-anchor": anchor, fill: "#51666a", "font-size": 11 });
+      const text = svg("text", { x: px, y: py, "text-anchor": anchor, fill: "var(--sub)", "font-size": 11 });
       text.textContent = value;
       plot.append(text);
     }
     for (let i = 0; i <= 2; i += 1) {
       const h = top + (bottom - top) * i / 2;
-      plot.append(svg("line", { x1: left, x2: right, y1: h, y2: h, stroke: "#d3dcd8" }));
-      label((yMax - (yMax - yMin) * i / 2).toFixed(spec.metric === "wind_speed" ? 1 : 3), left - 6, h + 4, "end");
+      plot.append(svg("line", { x1: left, x2: right, y1: h, y2: h, stroke: "var(--border)" }));
+      label(tickLabel(yMax - (yMax - yMin) * i / 2), left - 6, h + 4, "end");
     }
-    const tickSamples = inWindow.length <= 2 ? inWindow
-      : [inWindow[0], inWindow[Math.floor(inWindow.length / 2)], inWindow.at(-1)];
+    const tickSamples = [inWindow[0]];
+    const intervals = Math.min(8, Math.floor((right - left) / 86));
+    for (let i = 1; i < intervals; i++) {
+      const target = left + (right - left) * i / intervals;
+      const closest = inWindow.reduce((a, b) => Math.abs(x(a.index) - target) < Math.abs(x(b.index) - target) ? a : b);
+      if (x(closest.index) - x(tickSamples.at(-1).index) > 60 && right - x(closest.index) > 60) tickSamples.push(closest);
+    }
+    if (inWindow.length > 1) tickSamples.push(inWindow.at(-1));
     tickSamples.forEach((s, i) => {
       const time = String(s.time).match(/(?:^|[ T])(\d\d:\d\d)/)?.[1] || String(s.time);
       label(time, x(s.index), 132, i === 0 ? "start" : i === tickSamples.length - 1 ? "end" : "middle");
     });
     plot.append(svg("line", { x1: left, x2: right, y1: y(spec.threshold), y2: y(spec.threshold),
-      stroke: "#a95c27", "stroke-dasharray": "6 5" }));
+      stroke: "var(--gold)", "stroke-dasharray": "6 5" }));
     let line = "";
     let previous = null;
     const dots = [];
@@ -650,20 +1056,20 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
       if (sample.value === null) {
         previous = null;
         plot.append(svg("line", { x1: x(sample.index), x2: x(sample.index),
-          y1: bottom + 4, y2: bottom + 9, stroke: "#8e9599", "stroke-width": 2 }));
+          y1: bottom + 4, y2: bottom + 9, stroke: "var(--missing)", "stroke-width": 2 }));
         continue;
       }
       const adjacent = previous && sample.contiguous && sample.index === previous.index + 1;
       line += (adjacent ? " L" : " M") + x(sample.index) + " " + y(sample.value);
       if (sample.hit || !adjacent) dots.push(svg("circle", {
-        cx: x(sample.index), cy: y(sample.value), r: sample.hit ? 2.6 : 1.6, fill: sample.hit ? "#ac591e" : "#0e7065",
+        cx: x(sample.index), cy: y(sample.value), r: sample.hit ? 2.6 : 1.6, fill: sample.hit ? "var(--gold)" : "var(--aqua)",
       }));
       previous = sample;
     }
-    plot.append(svg("path", { d: line, fill: "none", stroke: "#0e7065", "stroke-width": 2.4 }));
+    plot.append(svg("path", { d: line, fill: "none", stroke: "var(--aqua)", "stroke-width": 2.4 }));
     dots.forEach(dot => plot.append(dot));
     if (selected !== null && result.samples[selected]?.eligible) {
-      plot.append(svg("line", { x1: x(selected), x2: x(selected), y1: top, y2: bottom + 9, stroke: "#1e3645" }));
+      plot.append(svg("line", { x1: x(selected), x2: x(selected), y1: top, y2: bottom + 9, stroke: "var(--ink)" }));
     }
     plot.onclick = event => {
       const position = event.clientX - plot.getBoundingClientRect().left;
@@ -681,8 +1087,8 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
     byId("scope").textContent = labels[spec.metric] + "  /  " + heightLabel() + "  /  " + (spec.start_time || "00:00") +
       "–" + (spec.end_time || "23:59") + "  /  ≥ " + spec.threshold + " " + result.unit;
     byId("valid").textContent = result.validCount + " / " + inWindow.length;
-    byId("hits").textContent = result.hitCount;
-    byId("count").textContent = result.events.length;
+    byId("hits").textContent = result.validCount ? result.hitCount : "—";
+    byId("count").textContent = result.validCount ? result.events.length : "—";
     byId("peak").textContent = result.peak === null ? "无有效观测" : quantity(result.peak);
     const note = result.missingHeights.length
       ? "数据中没有 " + result.missingHeights.join("、") + " m 层。请从实际层表选择，高度不做替换。"
@@ -712,7 +1118,10 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
       const endLabel = sameDate && times[1].length > 11 ? times[1].slice(11) : times[1];
       btn.append(element("strong", times[0] + " — " + endLabel),
         element("span", (event === longest ? "最长段 · " : "") + event.count + " 个采样点 · 峰值 " + quantity(event.peak)));
-      btn.onclick = () => updateEvidence(event.peakIndex);
+      btn.onclick = () => {
+        updateEvidence(event.peakIndex);
+        if (window.innerWidth < 730) byId("reading").parentElement.scrollIntoView({ block: "center" });
+      };
       events.append(btn);
     }
     byId("method").textContent = spec.metric === "formula"
@@ -749,9 +1158,9 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
     const metric = field("metric").value;
     const update = {
       ...(metric === "formula" ? formulaSpec : {}),
-      title: spec.title === titles[spec.metric] ? titles[metric] : spec.title,
+      title: metric === initialSpec.metric ? initialSpec.title : titles[metric],
       metric, lower_m: field("lower_m").valueAsNumber,
-      upper_m: metric === "wind_speed" || !field("upper_m").value ? null : field("upper_m").valueAsNumber,
+      upper_m: field("upper_m").disabled ? null : field("upper_m").valueAsNumber,
       threshold: field("threshold").valueAsNumber,
       min_samples: Number(field("min_samples").value), start_time: field("start_time").value,
       end_time: field("end_time").value,
@@ -760,6 +1169,7 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
       const next = run(bundle, update);
       spec = update;
       result = next;
+      selected = null;
       byId("status").textContent = "已按新条件重算";
       paint();
     } catch (err) {
@@ -771,7 +1181,9 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
     const file = input.files[0];
     if (!file) return;
     try {
+      if (file.size > 32 * 1024 * 1024) throw Error("请选择 32 MB 以内的单份廓线。");
       const replacement = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
+      validateReplacement(replacement);
       const next = run(replacement, spec);
       bundle = replacement;
       datasetName = bundle.name || file.name;
@@ -796,9 +1208,64 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
     }
   };
   window.addEventListener("resize", drawTrace);
+  function validateReplacement(data) {
+    const { times, heights, metrics } = data || {};
+    if ((data.kind && data.kind !== "dbs") || !Array.isArray(heights) || !Array.isArray(times) ||
+        !times.length || !heights.length || times.length > 100000 || heights.length > 4096 ||
+        heights.some(h => !Number.isFinite(h) || h < 0) || new Set(heights).size !== heights.length) {
+      throw Error("请检查 DBS 时间表与高度层表，高度须为不重复的非负数。");
+    }
+    let previous = -Infinity;
+    for (const time of times) {
+      const stamp = timestamp(time);
+      if (typeof time !== "string" || !Number.isFinite(stamp) || stamp <= previous) {
+        throw Error("时间须有效、递增且不重复。");
+      }
+      previous = stamp;
+    }
+    for (const matrix of [metrics?.wind, ...(metrics?.dir == null ? [] : [metrics.dir])]) {
+      if (!Array.isArray(matrix) || matrix.length !== times.length || matrix.some(row =>
+        !Array.isArray(row) || row.length !== heights.length || row.some(v => v !== null && !Number.isFinite(v)))) {
+        throw Error("风速、风向矩阵须与时次和高度一一对应，缺测请填 null。");
+      }
+    }
+  }
+  byId("replay").onclick = () => replayObservations({
+    spec, result, name: datasetName, selected, onSelect: updateEvidence,
+  });
+  byId("compare").onclick = () => compareRules({
+    bundle, spec, result, run, name: datasetName, action: "应用试算",
+    apply: (rule, next) => {
+      spec = rule;
+      result = next;
+      selected = null;
+      syncForm();
+      paint();
+      byId("status").textContent = "已应用 B 版参数，随附观测与初始版本仍可还原。";
+    },
+  });
+  byId("reset").onclick = () => {
+    spec = initialSpec;
+    bundle = firstBundle;
+    datasetName = metadata.dataset_name || bundle.name || bundle.date || "随附观测";
+    result = run(bundle, spec);
+    selected = null;
+    syncForm();
+    paint();
+    byId("status").textContent = "已还原随附数据与初始条件";
+  };
+  function download(content, name, type) {
+    const link = element("a");
+    link.href = URL.createObjectURL(new Blob([content], { type: type + ";charset=utf-8" }));
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+  }
+  byId("csv").onclick = () => download(sampleCsv(datasetName, spec, result), "风场逐时次判定.csv", "text/csv");
+  byId("print").onclick = () => window.print();
   byId("brief").onclick = () => {
     const lines = [spec.title, datasetName + " · " + sourceLabel(), byId("scope").textContent,
-      byId("coverage").textContent, "超阈时次 " + result.hitCount + "，连续事件 " + result.events.length,
+      byId("coverage").textContent, result.validCount ? "达阈时次 " + result.hitCount + "，连续事件 " + result.events.length : "无有效观测，无法判定",
       byId("continuity").textContent, byId("method").textContent, ""];
     for (const event of result.events) lines.push(result.samples[event.startIndex].time + " 至 " +
       result.samples[event.endIndex].time + " · " + event.count + " 点 · 峰值 " + quantity(event.peak));
@@ -808,11 +1275,7 @@ function mountReport(run, verify, initialSpec, firstBundle, metadata) {
       for (const r of sample.readings) lines.push(r.height + " m · 风速 " +
         (r.wind === null ? "缺测" : r.wind + " m/s") + " · 风向 " + (r.dir === null ? "缺测" : r.dir + "°"));
     }
-    const link = element("a");
-    link.href = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\n")], { type: "text/plain;charset=utf-8" }));
-    link.download = "风场值班简报.txt";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    download("\uFEFF" + lines.join("\n"), "风场值班简报.txt", "text/plain");
   };
 
   byId("generation").textContent = metadata.mode || "本地应用";
