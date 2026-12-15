@@ -45,6 +45,7 @@ DEFAULT_SETTINGS = {
     "net_weather": "1",
     "net_literature": "1",
     "net_datasource": "1",
+    "net_search": "1",
     "backup_keep": "7",
     "theme": "dark",
     "units": "ms",

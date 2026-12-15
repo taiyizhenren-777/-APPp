@@ -341,6 +341,7 @@ def providers() -> list:
 
 
 def status() -> dict:
-    return {"provider": db.get_setting("search_provider", "auto"),
+    settings = db.get_settings()
+    return {"provider": settings.get("search_provider", "auto"),
             "providers": PROVIDERS,
-            "enabled": db.get_setting("net_search", "1") == "1"}
+            "enabled": settings["net_search"] == "1"}

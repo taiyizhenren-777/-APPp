@@ -75,6 +75,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- core --------------------------------------------------------------
     def _dispatch(self, method: str) -> None:
+        self.extra_headers = []  # 同一个 HTTP/1.1 连接可复用此 Handler。
         started = time.time()
         status = 500
         try:

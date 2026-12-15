@@ -89,9 +89,9 @@ _headers = threading.local()
 _userctx = threading.local()
 
 
-def reset_headers() -> None:
-    _headers.items = []
+def reset_user() -> None:
     _userctx.row = None
+    db.set_current_user("")
 
 
 def add_header(name: str, value: str) -> None:
@@ -767,7 +767,7 @@ def h_restore_builtin(match, query, body, headers):
 
 
 def h_import_url(match, query, body, headers):
-    if db.get_setting("net_datasource", "1") != "1":
+    if db.get_settings()["net_datasource"] != "1":
         raise ApiError(400, "net_off", "联网开关已关闭")
     request = body_json(body)
     url = str(request.get("url") or "").strip()
@@ -781,7 +781,7 @@ def h_import_url(match, query, body, headers):
 
 
 def h_import_city(match, query, body, headers):
-    if db.get_setting("net_weather", "1") != "1":
+    if db.get_settings()["net_weather"] != "1":
         raise ApiError(400, "net_off", "联网开关已关闭")
     request = body_json(body)
     city = str(request.get("city") or db.get_setting("home_city", "青岛")).strip()
@@ -793,7 +793,7 @@ def h_import_city(match, query, body, headers):
 
 
 def h_live_weather(match, query, body, headers):
-    if db.get_setting("net_weather", "1") != "1":
+    if db.get_settings()["net_weather"] != "1":
         return 200, ok({"enabled": False, "reason": "联网开关已关闭"})
     city = q1(query, "city") or db.get_setting("home_city", "青岛")
     force = q1(query, "force") == "1"
@@ -850,7 +850,7 @@ def h_net_settings(match, query, body, headers):
 
 
 def h_search(match, query, body, headers):
-    if db.get_setting("net_search", "1") != "1":
+    if db.get_settings()["net_search"] != "1":
         return 200, ok({"enabled": False, "reason": "联网搜索已关闭", "query": q1(query, "q") or ""})
     text = q1(query, "q") or q1(query, "query") or ""
     provider = q1(query, "provider") or None
@@ -869,6 +869,8 @@ def h_search_providers(match, query, body, headers):
 
 
 def h_search_import(match, query, body, headers):
+    if db.get_settings()["net_search"] != "1":
+        raise ApiError(400, "net_off", "联网搜索已关闭")
     request = body_json(body)
     url = str(request.get("url") or "").strip()
     if not url:
@@ -1294,7 +1296,8 @@ ROUTES = [
 
 @db.request_scope()
 def handle(method: str, path: str, query: dict, body: bytes, headers) -> tuple[int, dict]:
-    reset_headers()
+    _headers.items = []
+    reset_user()
     try:
         user = auth.session_user(session_cookie(headers))
         _userctx.row = user
@@ -1328,3 +1331,5 @@ def handle(method: str, path: str, query: dict, body: bytes, headers) -> tuple[i
         except Exception:
             pass
         return 500, fail("internal", "服务器内部错误")
+    finally:
+        reset_user()

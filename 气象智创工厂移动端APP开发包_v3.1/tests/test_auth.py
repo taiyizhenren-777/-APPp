@@ -1,7 +1,9 @@
+import http.client
 import json
 import os
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -76,6 +78,28 @@ class AuthTest(unittest.TestCase):
         status, payload, _cookie = self.register("tester")
         self.assertEqual(status, 400)
         self.assertEqual(payload["error"]["code"], "username_taken")
+
+    def test_parallel_registration_reports_duplicate(self):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            replies = sorted(pool.map(self.register, ["same.name", "same.name"]), key=lambda r: r[0])
+        self.assertEqual([r[0] for r in replies], [201, 400])
+        self.assertEqual(replies[1][1]["error"]["code"], "username_taken")
+
+    def test_keep_alive_does_not_repeat_login_cookie_on_static_files(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=30)
+        self.addCleanup(conn.close)
+        body = json.dumps({"username": "tester", "password": "secret123"})
+        conn.request("POST", "/api/auth/login", body, {"Content-Type": "application/json"})
+        login = conn.getresponse()
+        login.read()
+        self.assertEqual(login.status, 200)
+        self.assertTrue(login.getheader("Set-Cookie"))
+        self.assertFalse(login.will_close)
+        conn.request("GET", "/")
+        page = conn.getresponse()
+        page.read()
+        self.assertEqual(page.status, 200)
+        self.assertIsNone(page.getheader("Set-Cookie"))
 
     def test_short_password_rejected(self):
         status, payload, _cookie = self.register("bob", "123")
