@@ -87,6 +87,8 @@
 .st-ds-select { width: 100%; }
 .st-kpi-num,.st-ev-num { font-family: "Bahnschrift", var(--st-mono); font-size: clamp(20px,1.8vw,31px); letter-spacing: -.05em; }
 .st-kpi-sub { padding-left: 3px; }
+.st-kpi-delta { color: var(--st-sub); }
+.st-kpi-delta.is-changed { color: var(--st-aqua); }
 .st-kpi-delta,.st-kbd-hint,.st-keyhint,.st-lg,.st-meta-item { font-size: 12px; }
 .st-split { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .st-chart-head { flex-wrap: wrap; }

@@ -1041,7 +1041,7 @@ export default {
           parent: followup ? S.current : -1,
           datasetId: S.dataset.id, datasetName: S.dataset.name,
           at: new Date().toISOString(),
-          summary: { hits: an.hitCount, events: an.events.length, peak: an.peakVal, unit: an.unit },
+          summary: { valid: an.validCount, eligible: an.eligibleCount, hits: an.hitCount, events: an.events.length, peak: an.peakVal, unit: an.unit },
         };
         S.revisions.push(revision);
         S.current = S.revisions.length - 1;
@@ -1271,7 +1271,9 @@ export default {
             h("span", { class: "st-rev-kind", text: rev.compile?.mode === "tuned" ? "调参自 v" + (rev.parent + 1) : rev.followup ? `追问自 v${rev.parent + 1}` : "新建" }),
             h("span", { class: "st-rev-prompt", text: rev.prompt }),
             h("span", { class: "st-rev-ds", text: rev.datasetName || S.datasets.find(d => d.id === rev.datasetId)?.name || "原始数据不可用" }),
-            h("span", { class: "st-rev-sum", text: `${sum.events} 个事件 · ${sum.hits} 时次达阈 · 峰值 ${fmtVal(sum.peak)}` }),
+            h("span", { class: "st-rev-sum", text: !sum.eligible ? "时窗内没有采样"
+              : !sum.valid ? "有效 0/" + sum.eligible + "，无法判断是否达阈"
+              : sum.events + " 段事件 · " + sum.hits + " 次达阈 · 峰值 " + fmtVal(sum.peak) + " " + sum.unit }),
           ]),
         ]));
       });
@@ -1306,7 +1308,7 @@ export default {
           value: `${an.validCount}/${an.eligibleCount}`, sub: pct(an.validCount, an.eligibleCount),
           now: an.validCount, before: prev ? prev.validCount : null, beforeText: prev ? `${prev.validCount}/${prev.eligibleCount}` : "",
         },
-        { id: "missing", label: "缺测时次", value: String(an.missingCount), now: an.missingCount, before: prev ? prev.missingCount : null, bad: true },
+        { id: "missing", label: "缺测时次", value: String(an.missingCount), now: an.missingCount, before: prev ? prev.missingCount : null },
         { id: "hits", label: "达阈时次", value: an.validCount ? String(an.hitCount) : "—", now: an.hitCount, before: prev ? prev.hitCount : null },
         { id: "events", label: "事件", value: an.validCount ? String(an.events.length) : "—", now: an.events.length, before: prev ? prev.events.length : null },
         {
@@ -1335,15 +1337,23 @@ export default {
         if (prev && item.before != null && (["coverage", "missing"].includes(item.id) || (prev.validCount && an.validCount)) &&
             (item.id !== "peak" || (prev.unit === an.unit &&
             S.prevSpec.metric === S.spec.metric && S.prevSpec.formula === S.spec.formula))) {
-          const delta = isNum(item.now) && isNum(item.before) ? item.now - item.before : null;
-          const dir = !isNum(delta) || delta === 0 ? "same" : (delta > 0) !== Boolean(item.bad) ? "up" : "down";
-          block.appendChild(h("span", { class: `st-kpi-delta is-${dir}`, "data-testid": `studio-kpi-${item.id}-delta` }, [
-            h("span", { class: "st-kpi-before", text: item.beforeText || fmtVal(item.before) }),
-            h("span", { "aria-hidden": "true", text: " → " }),
-            h("span", { class: "st-sr", text: " 变为 " }),
-            h("span", { text: item.value }),
-            h("span", { class: "st-kpi-d", text: ` (${isNum(delta) ? fmtDelta(delta) : "—"})` }),
-          ]));
+          const version = 'v' + (S.revisions[S.current].parent + 1);
+          const delta = item.now - item.before;
+          let change;
+          if (item.id === "coverage" && an.eligibleCount !== prev.eligibleCount) {
+            change = version + " 为 " + item.beforeText;
+          } else if (!delta) {
+            change = "与 " + version + " 相同";
+          } else if (item.id === "peak") {
+            change = version + " 为 " + item.beforeText;
+          } else {
+            const unit = item.id === "events" ? " 段" : " 次";
+            change = "较 " + version + (delta > 0 ? " 增加 " : " 减少 ") + Math.abs(delta) + unit;
+          }
+          block.appendChild(h("span", {
+            class: "st-kpi-delta" + (delta ? " is-changed" : ""),
+            "data-testid": "studio-kpi-" + item.id + "-delta", text: change,
+          }));
         }
         R.kpis.appendChild(block);
       }
@@ -1773,7 +1783,7 @@ export default {
     function renderEvents() {
       const an = S.an;
       clear(R.events);
-      R.eventsCount.textContent = `${an.events.length} 个`;
+      R.eventsCount.textContent = an.validCount ? an.events.length + " 段" : "—";
       if (!an.events.length) {
         const ms = Number(S.spec.min_samples);
         R.events.appendChild(h("div", { class: "st-none", "data-testid": "studio-events-empty" }, [
@@ -2043,6 +2053,7 @@ export default {
           tbody,
         ])));
         if (S.prevAn && S.an) {
+          const pair = display => [S.prevAn, S.an].map(a => a.validCount ? display(a) : "无法判断");
           const r = (label, a, b) => h("tr", {}, [h("th", { scope: "row", text: label }), h("td", { class: "num", text: a }), h("td", { class: "num", text: b })]);
           wrap.appendChild(h("h4", { class: "st-h4", text: "结果差异" }));
           wrap.appendChild(h("div", { class: "st-table-wrap" }, h("table", { class: "st-table st-diff-table", "data-testid": "studio-result-diff" }, [
@@ -2050,9 +2061,9 @@ export default {
             h("tbody", {}, [
               r("有效覆盖", `${S.prevAn.validCount}/${S.prevAn.eligibleCount}`, `${S.an.validCount}/${S.an.eligibleCount}`),
               r("缺测时次", String(S.prevAn.missingCount), String(S.an.missingCount)),
-              r("达阈时次", String(S.prevAn.hitCount), String(S.an.hitCount)),
-              r("事件", String(S.prevAn.events.length), String(S.an.events.length)),
-              r("窗口峰值", `${fmtVal(S.prevAn.peakVal)} ${S.prevAn.unit}`, `${fmtVal(S.an.peakVal)} ${S.an.unit}`),
+              r("达阈时次", ...pair(a => String(a.hitCount))),
+              r("事件", ...pair(a => String(a.events.length))),
+              r("窗口峰值", ...pair(a => fmtVal(a.peakVal) + " " + a.unit)),
             ]),
           ])));
         }

@@ -1292,6 +1292,7 @@ ROUTES = [
 ]
 
 
+@db.request_scope()
 def handle(method: str, path: str, query: dict, body: bytes, headers) -> tuple[int, dict]:
     reset_headers()
     try:

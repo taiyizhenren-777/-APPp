@@ -106,6 +106,21 @@ class StudioUiTest(unittest.TestCase):
               dialog.querySelector('[type=submit]').click();
               await wait('v2', () => text('spec-version').startsWith('v2 ') && !item('compare').disabled);
               const revised = summary(), mode = text('compile-mode');
+              const changes = ['hits', 'events', 'coverage'].map(k => text('kpi-' + k + '-delta'));
+              item('compare').click();
+              const high = document.querySelector('dialog.lab[open]');
+              for (const [key, value] of Object.entries({
+                upper_m: '2970', lower_m: '2956', start_time: '03:50', end_time: '04:40',
+              })) {
+                const field = high.querySelector('[name=' + key + ']');
+                field.value = value;
+                field.dispatchEvent(new Event('input', {bubbles:true}));
+              }
+              high.querySelector('[type=submit]').click();
+              await wait('v3', () => text('spec-version').startsWith('v3 ') && !item('compare').disabled);
+              item('track').querySelector('[title="查看判据详情"]').click();
+              const gap = {history:text('rev-3'), diff:text('result-diff'),
+                hits:item('kpi-hits').querySelector('.st-kpi-num').textContent};
               item('rev-1').click();
               await wait('恢复 v1', () => text('spec-version').startsWith('v1 '));
               let csv;
@@ -113,7 +128,7 @@ class StudioUiTest(unittest.TestCase):
               item('csv').click();
               await wait('导出 CSV', () => !!csv);
               const lines = csv.content.trim().split(/\\r?\\n/);
-              return {before, revised, notice, mode, restored:summary(), mime:csv.mime,
+              return {before, revised, notice, mode, changes, gap, restored:summary(), mime:csv.mime,
                 rows:lines.length-1, hits:lines.filter(line => line.includes('"达阈"')).length};
             """),
         ]
@@ -126,6 +141,10 @@ class StudioUiTest(unittest.TestCase):
         data = report["results"][-1]["value"]
         self.assertIn("减少 26", data["notice"])
         self.assertEqual(data["mode"], "手动调参")
+        self.assertEqual(data["changes"], ["较 v1 减少 26 次", "较 v1 减少 15 段", "与 v1 相同"])
+        self.assertIn("有效 0/6，无法判断", data["gap"]["history"])
+        self.assertEqual(data["gap"]["diff"].count("无法判断"), 3)
+        self.assertEqual(data["gap"]["hits"], "—")
         self.assertEqual(data["before"], data["restored"])
         self.assertEqual((data["before"]["events"], data["revised"]["events"]), (15, 0))
         self.assertEqual((data["mime"], data["rows"], data["hits"]), ("text/csv", 144, 26))

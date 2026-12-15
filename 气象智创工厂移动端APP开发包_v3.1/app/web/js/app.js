@@ -194,16 +194,20 @@ async function refreshBootstrap() {
     const llm = config.llm || {};
     const network = llm.network || {};
     const netOn = Object.values(network).some(Boolean);
+    const localAI = llm.ready && /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?=[:/]|$)/i.test(llm.resolved_endpoint);
     const node = document.getElementById("statusNet");
     const versionNode = document.getElementById("statusVersion");
     if (versionNode) versionNode.textContent = "v" + ((state.bootstrap?.app?.version) || "?");
     const netChip = document.getElementById("btnNet");
     if (netChip) {
-      netChip.textContent = netOn ? (llm.ready ? "已配置 AI" : "联网已启用") : "联网关闭";
+      netChip.textContent = localAI && !netOn ? "本地 AI" : netOn ? (llm.ready ? "已配置 AI" : "联网已启用") : "联网关闭";
       netChip.title = netOn ? "点击打开联网中心" : "联网开关已关闭，点击开启";
     }
     if (node) {
-      if (llm.ready && netOn) {
+      if (localAI && !netOn) {
+        node.textContent = "本地 AI 已配置 · 联网工具关闭";
+        node.className = "ok";
+      } else if (llm.ready && netOn) {
         node.textContent = "已配置 AI";
         node.className = "ok";
       } else if (llm.ready) {

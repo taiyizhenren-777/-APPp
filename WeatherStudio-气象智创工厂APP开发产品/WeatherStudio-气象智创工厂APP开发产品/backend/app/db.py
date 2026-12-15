@@ -13,6 +13,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 
 try:  # 云端才需要
@@ -581,12 +582,45 @@ def init_db() -> None:
         conn.close()
 
 
-def query(sql: str, params=()) -> list:
-    conn = connect()
+@contextmanager
+def request_scope():
+    """一个 HTTP 请求按需复用一个 SQLite 连接。线程和请求之间都不共享。"""
+    if _backend != "sqlite" or hasattr(_current, "sqlite"):
+        yield
+        return
+    _current.sqlite = None
     try:
-        return conn.execute(sql, params).fetchall()
+        yield
     finally:
-        conn.close()
+        conn = _current.sqlite
+        del _current.sqlite
+        if conn is not None:
+            conn.close()
+
+
+@contextmanager
+def _operation():
+    if not hasattr(_current, "sqlite"):
+        conn = connect()
+        try:
+            yield conn
+        finally:
+            conn.close()
+        return
+    if _current.sqlite is None:
+        _current.sqlite = connect()
+    conn = _current.sqlite
+    try:
+        yield conn
+    finally:
+        # 保持原先每次操作独立提交的语义。失败的写入不得留给下一次操作提交。
+        if conn.raw.in_transaction:
+            conn.raw.rollback()
+
+
+def query(sql: str, params=()) -> list:
+    with _operation() as conn:
+        return conn.execute(sql, params).fetchall()
 
 
 def query_one(sql: str, params=()):
@@ -595,15 +629,11 @@ def query_one(sql: str, params=()):
 
 
 def execute(sql: str, params=()) -> int:
-    with _write_lock:
-        conn = connect()
-        try:
-            cursor = conn.execute(sql, params)
-            if conn.kind == "sqlite":
-                conn.commit()
-            return getattr(cursor, "lastrowid", 0) or 0
-        finally:
-            conn.close()
+    with _write_lock, _operation() as conn:
+        cursor = conn.execute(sql, params)
+        if conn.kind == "sqlite":
+            conn.commit()
+        return getattr(cursor, "lastrowid", 0) or 0
 
 
 def get_setting(key: str, default: str | None = None) -> str | None:
@@ -631,20 +661,16 @@ def set_setting(key: str, value: str) -> None:
 def set_settings(values: dict) -> None:
     stamp = now()
     uid = current_user_id()
-    with _write_lock:
-        conn = connect()
-        try:
-            for key, value in values.items():
-                conn.execute(
-                    "INSERT INTO settings(user_id, key, value, updated_at) VALUES(?,?,?,?) "
-                    "ON CONFLICT(user_id, key) DO UPDATE SET value=excluded.value, "
-                    "updated_at=excluded.updated_at",
-                    (uid, key, str(value), stamp),
-                )
-            if conn.kind == "sqlite":
-                conn.commit()
-        finally:
-            conn.close()
+    with _write_lock, _operation() as conn:
+        for key, value in values.items():
+            conn.execute(
+                "INSERT INTO settings(user_id, key, value, updated_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(user_id, key) DO UPDATE SET value=excluded.value, "
+                "updated_at=excluded.updated_at",
+                (uid, key, str(value), stamp),
+            )
+        if conn.kind == "sqlite":
+            conn.commit()
 
 
 def new_id(prefix: str) -> str:
