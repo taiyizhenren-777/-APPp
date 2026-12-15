@@ -50,7 +50,7 @@ export default {
           el("h2", { class: "page-title", text: "数据管理" }),
           el("p", {
             class: "page-desc",
-            text: "导入 CSV、Excel 或 DBS JSON。保留实测零值，单独标记缺测。",
+            text: "导入 CSV、Excel、DBS 或 PPI JSON。保留实测零值，单独标记缺测。",
           }),
         ]),
         el("div", { class: "toolbar" }, [
@@ -428,7 +428,7 @@ export default {
           el("label", { text: "数据集名称" }),
           el("input", { class: "input", value: ui.name, oninput: (event) => { ui.name = event.target.value; } }),
         ]);
-        if (ui.kind !== "dbs_json") controls.appendChild(kindField);
+        if (!["dbs_json", "scan_json"].includes(ui.kind)) controls.appendChild(kindField);
         controls.appendChild(nameField);
         previewBox.appendChild(controls);
 
@@ -446,7 +446,10 @@ export default {
               el("label", { text: label }), select,
             ]));
           };
-          if (ui.kind === "dbs_json") {
+          if (ui.kind === "scan_json") {
+            mappingBox.append(el("p", { class: "small", text: "已识别 PPI 扫描 · " +
+              (preview.synthetic ? "合成数据 · " : "") + preview.metrics.join(" / ") + "。预览展示前几个距离门的径向风速。" }));
+          } else if (ui.kind === "dbs_json") {
             mappingBox.append(el("p", { class: "small", text: "已识别 DBS 廓线 · " +
               (preview.synthetic ? "合成数据 · " : "") + preview.metrics.join(" / ") + "。预览显示前几层风速。" }));
           } else if (ui.kind === "dbs_wide") {

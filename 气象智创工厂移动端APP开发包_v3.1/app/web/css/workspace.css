@@ -369,6 +369,9 @@ button, textarea, select, input { font-family: inherit; }
 .trial-result p { font-size: 16px; line-height: 1.65; margin: 6px 0 14px; }
 .trial-actions { flex-wrap: wrap; font-size: 13px; }
 .trial-actions details[open] { width: 100%; }
+.trial-profile { margin: 0 0 10px; }
+.trial-profile label { display: flex; gap: 6px; align-items: center; cursor: pointer; min-height: 28px; }
+.trial-profile input { accent-color: var(--accent); margin: 0; }
 .trial-definition { border-top: 1px solid var(--line); padding: 14px 0; margin-top: 16px; font-size: 14px; }
 .trial-ports h4 { margin: 15px 0 3px; }
 .trial-ports .kv-row { display: grid; grid-template-columns: 1fr 1fr 2fr; padding: 9px 0; gap: 12px; }

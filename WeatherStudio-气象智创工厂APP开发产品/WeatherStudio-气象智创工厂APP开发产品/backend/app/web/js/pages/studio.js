@@ -851,8 +851,12 @@ export default {
 
     function pickDataset(list) {
       const currentId = state.bootstrap && state.bootstrap.current_dataset && state.bootstrap.current_dataset.id;
-      return list.find((d) => d.id === params.dataset)
-        || list.find((d) => d.id === currentId)
+      if (params.dataset) {
+        const requested = list.find(d => d.id === params.dataset);
+        if (!requested) throw Error("指定的廓线不可用。请返回数据管理核对原数据集。");
+        return requested;
+      }
+      return list.find((d) => d.id === currentId)
         || list.find((d) => d.origin === "builtin" && d.source_path === "seed:2026-09-02")
         || list.find((d) => d.source_path === "seed:2026-09-02")
         || list.find((d) => /09-02/.test(String(d.name || "")) || /2026-09-02/.test(String(d.time_start || "")))

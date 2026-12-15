@@ -3,15 +3,15 @@
 const TRIAL = {
   "dbs-csv-reader": ["垂直廓线", "读取已导入的 DBS 数据，核对时次与高度层数。"],
   "ppi-csv-reader": ["平面扫描", "读取已导入的 PPI 数据，核对方位与距离门数。"],
-  "satellite-open-fusion-engine": ["合成数据", "识别合成多源示例，报告已载入数据的维度。"],
+  "satellite-open-fusion-engine": ["合成数据", "按合成示例自身的时间轴，统计各地面要素的有效记录数。"],
   "radar-data-qc": ["高度筛选", "筛选实际高度层，统计水平风速缺测比例。"],
   "radar-signal-quality": ["获取率诊断", "计算各层的平均获取率。"],
-  "wind-profile-chart": ["风速廓线", "逐帧查看风速随高度的分布，缺测层断线。"],
+  "wind-profile-chart": ["风速廓线", "逐帧查看风速和风向，聚焦有读数的高度，遇到缺测层断线。"],
   "barb-thi-chart": ["风羽剖面", "将水平风速映射为时高图，方向有效时叠加风羽。"],
   "ppi-scan-chart": ["极坐标扫描", "按方位、距离门绘制 PPI 径向风。"],
   "temp-humidity-dual-line": ["温湿度时序", "对照气温与相对湿度的逐时变化。"],
   "vertical-wind-thi": ["垂直风剖面", "对照垂直风速的正负与时高分布。"],
-  "spatial-fusion-gis-chart": ["空间分布", "需要地理网格，本版工作流会标记为跳过。"],
+  "spatial-fusion-gis-chart": ["空间分布与切变", "廓线绘制相邻层矢量风切变，PPI 绘制方位与距离上的径向风。"],
   "wind-shear-analyzer": ["相邻风速梯度", "逐时次计算最大相邻标量风速梯度，按阈值计数。"],
   "turbulence-gust-analyzer": ["风速离散度", "计算最低保留层风速的均值、总体标准差与变异系数。"],
   "wind-field-3d-inversion": ["三分量风", "分解最低保留层末次有效风矢量，附观测垂直风速。"],
@@ -69,9 +69,17 @@ export function resultText(item) {
     const unit = item.component === "weather-risk-index" ? "m/s" : "s⁻¹";
     return r.valid ? `${r.operator} ${r.threshold} ${unit} · ${r.valid} 个有效时次，${r.hits} 个命中` : "无有效观测";
   }
+  if (r.peak?.pair_m) {
+    return `有效 ${r.points} 对 · 峰值 ${r.peak.value.toFixed(5)} s⁻¹ · ${r.peak.time}，${r.peak.pair_m.join("–")} m`;
+  }
   if (r.points != null) return "可用绘图采样点 " + r.points;
   if (r.mean_obtain_rate != null) return "平均获取率 " + r.mean_obtain_rate + "%";
   if (r.missing_rate != null) return `风速缺测 ${(r.missing_rate * 100).toFixed(1)}%`;
+  if (r.synthetic && r.fields) {
+    const names = { temperature: "气温", humidity: "湿度", pressure: "气压" };
+    const fields = Object.entries(r.fields).map(([key, count]) => `${names[key] || key} ${count}/${r.rows}`);
+    return `合成示例 · ${fields.join("，") || "无地面要素"}`;
+  }
   if (r.rows != null) return `${r.rows} 行 × ${r.cols} 列`;
   if (r.mean_power_density_w_m2 != null) return `${r.height_m} m · 平均风功率密度 ${r.mean_power_density_w_m2} W/m²`;
   if (r.mean_ms != null) return `${r.height_m} m · 平均风速 ${r.mean_ms} m/s · 标准差 ${r.population_std_ms} m/s`;

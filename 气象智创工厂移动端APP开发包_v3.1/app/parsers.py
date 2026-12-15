@@ -164,7 +164,9 @@ def suggest(headers, rows):
     distance = next((i for i, h in enumerate(lowered)
                      if "distance" in h or "距离" in h or "range" in h or "gate" in h), None)
     if azimuth is not None and distance is not None:
-        value = next((i for i in range(len(headers)) if i not in (azimuth, distance)), 0)
+        rest = [i for i in range(len(headers)) if i not in (azimuth, distance)]
+        value = next((i for i in rest if re.search(r"径向|风速|wind|velocity|value", lowered[i])),
+                     rest[0] if rest else 0)
         return {"kind": "scan", "mapping": {
             "azimuth_col": headers[azimuth],
             "distance_col": headers[distance],
@@ -211,6 +213,16 @@ def suggest(headers, rows):
 def preview_file(path: str) -> dict:
     if path.lower().endswith(".json"):
         obj = _load_json(path)
+        if isinstance(obj, dict) and obj.get("kind") == "scan":
+            data = _scan_json(obj)
+            return {
+                "filename": os.path.basename(path), "size": os.path.getsize(path),
+                "encoding": "PPI JSON", "delimiter": "JSON", "total_rows": len(data["azimuths"]),
+                "headers": ["方位角 °"] + [f"{g:g} m" for g in data["gates"]],
+                "sample": [[a, *r[:14]] for a, r in zip(data["azimuths"][:5], data["metrics"]["wind"])],
+                "suggested": {"kind": "scan_json", "mapping": {}},
+                "metrics": list(data["metrics"]), "synthetic": bool(data["meta"].get("synthetic")),
+            }
         if isinstance(obj, dict) and obj.get("kind") == "dbs":
             data = _profile_json(obj)
             heights = data["heights"]
@@ -313,6 +325,57 @@ def _profile_height(value):
     return h
 
 
+def _numbers(row, size, label):
+    if not isinstance(row, list) or len(row) != size:
+        raise ParseError(f"{label} 应包含 {size} 个数值")
+    for i, value in enumerate(row):
+        if isinstance(value, (dict, list, bool)):
+            raise ParseError(f"{label} 含有非数值单元格")
+        row[i] = P.to_number(value)
+    return row
+
+
+def _matrices(metrics, rows, columns):
+    for key, matrix in metrics.items():
+        if (not isinstance(matrix, list) or len(matrix) != rows
+                or any(not isinstance(row, list) or len(row) != columns for row in matrix)):
+            raise ParseError(f"指标 {key} 的矩阵尺寸应为 {rows} × {columns}")
+        for row in matrix:
+            _numbers(row, columns, f"指标 {key}")
+
+
+def _scan_number(raw, label, minimum, maximum=None):
+    try:
+        value = float(raw)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ParseError(f"{label} 应为有限数值") from exc
+    if isinstance(raw, bool) or not math.isfinite(value) or value < minimum or (
+            maximum is not None and value > maximum):
+        raise ParseError(f"{label} 超出范围")
+    return value
+
+
+def _scan_json(obj):
+    azimuths, gates, metrics = (obj.get(k) for k in ("azimuths", "gates", "metrics"))
+    if (not isinstance(azimuths, list) or not azimuths or not isinstance(gates, list) or not gates
+            or not isinstance(metrics, dict) or "wind" not in metrics):
+        raise ParseError("PPI JSON 需要 azimuths、gates 和 metrics.wind 矩阵")
+    azimuths = [_scan_number(a, "方位角 (°)", 0, 360) for a in azimuths]
+    gates = [_scan_number(g, "距离 (m)", 0) for g in gates]
+    if gates[-1] == 0 or any(a >= b for a, b in zip(gates, gates[1:])):
+        raise ParseError("距离门请按米严格递增排列，最远距离应大于零")
+    _matrices(metrics, len(azimuths), len(gates))
+    meta = obj.get("meta") or {}
+    if not isinstance(meta, dict):
+        raise ParseError("meta 应为对象")
+    data = {"schema": 1, "kind": "scan", "layout": "scan_json", "origin": "import",
+            "pitch": _scan_number(obj.get("pitch", 0), "仰角 (°)", -90, 90),
+            "time": str(obj.get("time") or ""), "azimuths": azimuths, "gates": gates, "times": [],
+            "metrics": metrics, "meta": dict(meta, source="import")}
+    data["stats"] = P.compute_stats(data)
+    return data
+
+
 def _profile_json(obj):
     times, heights, metrics = (obj.get(k) for k in ("times", "heights", "metrics"))
     if (not isinstance(times, list) or not times or not isinstance(heights, list) or not heights
@@ -325,21 +388,21 @@ def _profile_json(obj):
     for axis, name in ((times, "时间"), (heights, "高度")):
         if any(a >= b for a, b in zip(axis, axis[1:])):
             raise ParseError(name + "需要严格递增，不能有重复项")
-    for key, matrix in metrics.items():
-        if (not isinstance(matrix, list) or len(matrix) != len(times)
-                or any(not isinstance(row, list) or len(row) != len(heights) for row in matrix)):
-            raise ParseError(f"指标 {key} 的矩阵尺寸应为 {len(times)} × {len(heights)}")
-        for row in matrix:
-            for i, value in enumerate(row):
-                if isinstance(value, (dict, list, bool)):
-                    raise ParseError(f"指标 {key} 含有非数值单元格")
-                row[i] = P.to_number(value)
+    _matrices(metrics, len(times), len(heights))
+    series = obj.get("series", {})
+    if not isinstance(series, dict):
+        raise ParseError("series 应为按时次排列的观测序列对象")
+    for key, values in series.items():
+        _numbers(values, len(times), key)
+    rates = obj.get("obtainRates", [])
+    if rates != []:
+        _numbers(rates, len(heights), "各层获取率")
     meta = obj.get("meta") or {}
     if not isinstance(meta, dict):
         raise ParseError("meta 应为对象")
     data = {"schema": 1, "kind": "dbs", "layout": "dbs_json", "origin": "import",
             "date": times[0][:10], "times": times, "heights": heights, "metrics": metrics,
-            "meta": dict(meta, source="import"), "series": {}, "obtainRates": []}
+            "meta": dict(meta, source="import"), "series": series, "obtainRates": rates}
     stats = data["stats"] = P.compute_stats(data)
     step = obj.get("step_sec")
     if step is not None:
@@ -409,29 +472,34 @@ def parse_scan(rows, mapping):
     distance_idx = col_index(headers, mapping.get("distance_col", 1), "距离")
     value_idx = col_index(headers, mapping.get("value_col", 2), "数值")
 
+    if len({azimuth_idx, distance_idx, value_idx}) != 3:
+        raise ParseError("请分别指定方位角、距离和径向风速列")
+    if re.search(r"(?:km|千米|公里)", headers[distance_idx], re.I):
+        raise ParseError("距离列应使用米，请先把千米转换为米")
     grid = {}
     azimuths = set()
     gates = set()
-    for row in data:
-        if len(row) <= max(azimuth_idx, distance_idx, value_idx):
-            continue
-        try:
-            azimuth = float(row[azimuth_idx])
-            gate = float(row[distance_idx])
-        except ValueError:
-            continue
+    for index, row in enumerate(data, 2):
+        if len(row) <= max(azimuth_idx, distance_idx):
+            raise ParseError(f"第 {index} 行缺少方位角或距离")
+        azimuth = _scan_number(row[azimuth_idx], f"第 {index} 行方位角 (°)", 0, 360)
+        gate = _scan_number(row[distance_idx], f"第 {index} 行距离 (m)", 0)
         azimuths.add(azimuth)
         gates.add(gate)
-        grid.setdefault(azimuth, {})[gate] = P.to_number(row[value_idx])
+        grid.setdefault(azimuth, {})[gate] = P.to_number(row[value_idx] if value_idx < len(row) else None)
     if not grid:
         raise ParseError("没有解析出有效的扫描数据")
+    if max(gates) <= 0:
+        raise ParseError("最远距离应大于零")
+    if len(azimuths) * len(gates) > 10_000_000:
+        raise ParseError("展开后超过一千万个数据单元，请核对方位角与距离门或分段导入")
     azimuth_list = sorted(azimuths)
     gate_list = sorted(gates)
     matrix = [[grid.get(a, {}).get(g, 999.0) for g in gate_list] for a in azimuth_list]
     payload = {
         "schema": 1,
         "kind": "scan",
-        "pitch": float(mapping.get("pitch") or 0),
+        "pitch": _scan_number(mapping.get("pitch") or 0, "仰角 (°)", -90, 90),
         "time": str(mapping.get("time") or ""),
         "azimuths": azimuth_list,
         "gates": gate_list,
@@ -490,7 +558,9 @@ def parse_file(path: str, kind: str, mapping: dict | None = None) -> dict:
         obj = _load_json(path)
         if isinstance(obj, dict) and obj.get("kind") == "dbs":
             return _profile_json(obj)
-        if isinstance(obj, dict) and obj.get("kind") in ("scan", "series") and "metrics" in obj:
+        if isinstance(obj, dict) and obj.get("kind") == "scan":
+            return _scan_json(obj)
+        if isinstance(obj, dict) and obj.get("kind") == "series" and "metrics" in obj:
             if "stats" not in obj:
                 obj["stats"] = P.compute_stats(obj)
             return obj

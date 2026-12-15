@@ -110,7 +110,8 @@ export default {
       const inputKind = ["ppi-csv-reader", "ppi-scan-chart"].includes(item.id) ? "scan" : "dbs";
       const datasets = ui.datasets;
       const wanted = item.dataset_id || currentDataset()?.id;
-      const initial = datasets.find(d => d.id === wanted && d.kind === inputKind)
+      const initial = (item.id === "satellite-open-fusion-engine" ? datasets.find(d => d.origin === "builtin" && d.mapping_json?.seed_key?.startsWith("EXT_")) : null)
+        || datasets.find(d => d.id === wanted && (d.kind === inputKind || item.id === "spatial-fusion-gis-chart"))
         || datasets.find(d => d.kind === inputKind) || datasets[0];
       const select = el("select", { class: "input", "aria-label": "试跑数据集" },
         datasets.map(d => el("option", { text: d.name, value: d.id, selected: initial === d })));

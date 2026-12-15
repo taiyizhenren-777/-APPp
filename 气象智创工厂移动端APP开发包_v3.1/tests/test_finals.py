@@ -8,7 +8,9 @@ from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1] / "app"
 sys.path.insert(0, str(APP))
+sys.path.insert(0, str(APP.parent / "tools"))
 
+import check_wind_case as independent
 import parsers
 import studio
 
@@ -125,10 +127,41 @@ class ProfileImportTest(unittest.TestCase):
                 out = parsers.parse_file(str(file), **preview["suggested"])
                 self.assertEqual(out["origin"], "import")
                 self.assertEqual(preview["synthetic"], raw["meta"]["synthetic"])
-                for key in ["times", "heights", "step_sec"]:
+                for key in ["times", "heights", "step_sec", "series", "obtainRates"]:
                     self.assertEqual(out[key], raw[key])
                 self.assertEqual(out["metrics"]["wind"], raw["metrics"]["wind"])
                 self.assertEqual(out["metrics"]["dir"], raw["metrics"]["dir"])
+
+    def test_measurement_scan_round_trip_retains_real_angles_and_signed_values(self):
+        for file in DBS.parent.glob("ppi_*.json"):
+            with self.subTest(file=file.name):
+                preview = parsers.preview_file(str(file))
+                self.assertEqual(preview["suggested"]["kind"], "scan_json")
+                data = parsers.parse_file(str(file), **preview["suggested"])
+                raw = json.loads(file.read_text(encoding="utf8"))
+                self.assertEqual(data["origin"], "import")
+                for key in ("pitch", "azimuths", "gates", "metrics"):
+                    self.assertEqual(data[key], raw[key])
+                self.assertEqual((len(data["azimuths"]), len(data["gates"])), (84, 229))
+
+    def test_scan_axes_and_shapes(self):
+        source = {"kind": "scan", "azimuths": [0, 90], "gates": [300, 450],
+                  "metrics": {"wind": [[0, -1], [999, 2]]}}
+        path = self.path / "input.json"
+        for changes in ({"pitch": 100}, {"azimuths": [0, 361]}, {"gates": [-1, 300]},
+                        {"gates": [300, 300]}, {"metrics": {"wind": [[0], [1]]}}):
+            path.write_text(json.dumps(dict(source, **changes)), encoding="utf8")
+            with self.assertRaises(parsers.ParseError):
+                parsers.preview_file(str(path))
+        head = ["time", "azimuth", "distance(m)", "radial_wind"]
+        row = ["09:00", "12", "300", "-4"]
+        suggestion = parsers.suggest(head, [row])
+        self.assertEqual(suggestion["mapping"]["value_col"], "radial_wind")
+        parsed = parsers.parse_scan([head, row, ["09:00", "24", "300"]], suggestion["mapping"])
+        self.assertEqual(parsed["metrics"]["wind"], [[-4], [999]])
+        for bad in ("nan", "inf", "361", "-1"):
+            with self.assertRaises(parsers.ParseError):
+                parsers.parse_scan([head, ["09:00", bad, "300", "-4"]], suggestion["mapping"])
 
     def test_json_dimensions_and_times(self):
         base = {"kind": "dbs", "times": ["2026-09-02 00:00"], "heights": [127], "metrics": {"wind": [[0]]}}
@@ -176,6 +209,28 @@ class WorkflowDataTest(unittest.TestCase):
         self.graph["nodes"][1]["params"]["max_height_m"] = 20
         with self.assertRaisesRegex(ValueError, "没有观测层"):
             self.run_graph()
+
+    def test_all_layer_vector_shear_map_and_qc_bounds(self):
+        profile = json.loads(DBS.read_text(encoding="utf8"))
+        component = "spatial-fusion-gis-chart"
+        result = self.engine.component_result(component, profile)
+        self.assertEqual(result["points"], 14890)
+        self.assertEqual(result["peak"]["time"], "2026-09-02 08:50:00")
+        self.assertEqual(result["peak"]["pair_m"], [2132, 2146])
+        # At 08:50 the two readings are 8.9 m/s at 18.25° and 8.6 m/s at 10.50°.
+        self.assertAlmostEqual(result["peak"]["value"], 0.08713841991091957, places=12)
+        audit = independent.adjacent(profile, "00:00", "23:59")
+        self.assertEqual(audit["有效观测对数"], result["points"])
+        self.assertEqual(audit["时窗峰值"]["高度_m"], result["peak"]["pair_m"])
+        self.assertAlmostEqual(audit["时窗峰值"]["切变_s-1"], result["peak"]["value"], places=12)
+        pair = independent.check(profile, *result["peak"]["pair_m"], .02, "00:00", "23:59", 1)
+        self.assertEqual((pair["有效对数"], pair["达到阈值点数"], pair["连续事件数"]), (18, 5, 4))
+        self.graph["nodes"][2]["component"] = component
+        filtered = self.run_graph()["c"]["result"]
+        self.assertEqual(filtered["points"], 1)
+        self.assertAlmostEqual(filtered["peak"]["value"], 5 / 15)
+        self.graph["nodes"][1]["params"]["max_height_m"] = 127
+        self.assertEqual(self.run_graph()["c"]["result"]["status"], "skipped")
 
     def test_real_component_values(self):
         self.graph["nodes"][1]["params"]["min_height_m"] = 142

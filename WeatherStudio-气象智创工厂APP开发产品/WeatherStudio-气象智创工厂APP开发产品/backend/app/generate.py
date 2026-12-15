@@ -445,7 +445,13 @@ def component_result(component: str, payload_data: dict | None, params=None) -> 
             return {"status": "skipped", "message": f"此节点需要 {needs} 数据，保留上游输入。"}
         if not needs and not payload_data.get("meta", {}).get("synthetic"):
             return {"status": "skipped", "message": "请选择合成多源样本，当前输入原样传递。"}
-        return {"status": "ok", "rows": rows, "cols": cols, "kind": kind}
+        result = {"status": "ok", "rows": rows, "cols": cols, "kind": kind}
+        if not needs:
+            series = payload_data.get("series", {})
+            result.update(synthetic=True, fields={name: sum(not P.is_missing(v) for v in values)
+                                                  for name, values in series.items()},
+                          note="按该示例自身的时次统计地面序列，不与其他日期的实测廓线拼接。")
+        return result
     if component == "radar-data-qc":
         wind = metrics.get("wind") or []
         total = sum(len(row) for row in wind)
@@ -507,7 +513,11 @@ def component_result(component: str, payload_data: dict | None, params=None) -> 
                         note="最低保留层末次有效风矢量，垂直分量来自观测，无空间插值。")
         return {"status": "empty", "message": "没有可配对的风向"}
     if component == "spatial-fusion-gis-chart":
-        return {"status": "skipped", "message": "所选数据没有可绑定的地理网格。"}
+        if kind != "scan":
+            return studio_metric.shear_map(payload_data)
+        points = sum(not P.is_missing(v) for row in metrics.get("wind", []) for v in row)
+        return {"status": "ok" if points else "empty", "points": points,
+                "note": "按扫描方位角和实测距离门显示径向风，无绝对地理坐标。"}
     if component == "temp-humidity-dual-line":
         series = payload_data.get("series") or {}
         points = sum(not P.is_missing(x) and not P.is_missing(y) for x, y in

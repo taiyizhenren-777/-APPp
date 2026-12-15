@@ -86,19 +86,43 @@ def _measure(bundle, spec):
         calculate = _formula(spec["expression"])
         return lambda i: calculate({"low": _read(wind, i, low), "high": _read(wind, i, high), "dz": dz})
 
-    def vector_shear(i):
-        a, b = _read(wind, i, low), _read(wind, i, high)
-        if a is None or b is None:
-            return None
-        da = _read(directions, i, low) if a else 0
-        db = _read(directions, i, high) if b else 0
-        if da is None or db is None or max(da, db) > 360:
-            return None
-        angle = abs(db - da)
-        cross = 2 * math.sqrt(a * b) * math.sin(min(angle, 360 - angle) * math.pi / 360)
-        return math.hypot(b - a, cross) / dz
+    return lambda i: _shear(wind, directions, i, low, high, dz)
 
-    return vector_shear
+
+def _shear(wind, directions, i, low, high, dz):
+    a, b = _read(wind, i, low), _read(wind, i, high)
+    if a is None or b is None:
+        return None
+    da = _read(directions, i, low) if a else 0
+    db = _read(directions, i, high) if b else 0
+    if da is None or db is None or max(da, db) > 360:
+        return None
+    angle = abs(db - da)
+    cross = 2 * math.sqrt(a * b) * math.sin(min(angle, 360 - angle) * math.pi / 360)
+    return math.hypot(b - a, cross) / dz
+
+
+
+def shear_map(bundle):
+    """相邻实测层的矢量切变，与任意双层指标使用相同的观测和缺测规则。"""
+    heights = bundle.get("heights") or []
+    wind = bundle.get("metrics", {}).get("wind") or []
+    directions = bundle.get("metrics", {}).get("dir") or []
+    if len(heights) < 2 or not directions or not wind:
+        return {"status": "skipped", "message": "请提供有风速和风向的两层以上 DBS 廓线。"}
+    count = 0
+    peak = None
+    for i, time in enumerate(bundle["times"]):
+        for j in range(len(heights) - 1):
+            dz = heights[j + 1] - heights[j]
+            if dz <= 0:
+                continue
+            value = _shear(wind, directions, i, j, j + 1, dz)
+            if value is not None and math.isfinite(value):
+                count += 1
+                if peak is None or value > peak["value"]:
+                    peak = {"value": value, "time": time, "pair_m": heights[j:j + 2]}
+    return {"status": "ok" if count else "empty", "points": count, "peak": peak, "unit": "s⁻¹"}
 
 
 def run(bundle, params):

@@ -212,13 +212,13 @@ export default {
         const { chart, canvas, note } = item;
         if (chart.type === "barb") {
           drawTimeHeight(canvas, {
-            times: ui.payload.times, heights, values: wind, index: ui.idx,
+            times: ui.payload.times, heights, values: wind, index: ui.idx, unit: "m/s",
             barbs: { speed: wind, dir: ui.payload.metrics.dir },
           });
         } else if (chart.type === "zwind") {
           drawTimeHeight(canvas, {
             times: ui.payload.times, heights, values: ui.payload.metrics.zwind || [],
-            index: ui.idx, palette: "diverging", forceRange: [-4, 4],
+            index: ui.idx, unit: "m/s", palette: "diverging", forceRange: [-4, 4],
           });
         } else if (chart.type === "temp") {
           drawDualLine(canvas, {

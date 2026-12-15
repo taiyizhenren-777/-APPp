@@ -41,6 +41,92 @@ def page_step(label, body):
 
 @unittest.skipUnless(ui.CHROME and ui.NODE, "需要 Chrome/Edge 与 Node")
 class StudioUiTest(unittest.TestCase):
+    def test_catalogue_trials_and_reimported_ppi(self):
+        server = Server()
+        self.addCleanup(server.stop)
+        server.wait()
+        steps = [
+            {"label": "start", "nav": server.base + "/#/components",
+             "wait_for": "document.querySelector('.component-card')", "timeout": 45000},
+            page_step("试跑组件并换入 PPI", """
+              const q = sel => document.querySelector(sel);
+              const button = label => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === label);
+              const trial = async (card, dataset) => {
+                card.click();
+                const select = q('.trial-controls select');
+                if (dataset) select.value = [...select.options].find(o => o.textContent === dataset).value;
+                q('.trial-controls button').click();
+                const id = card.querySelector('.component-id').textContent;
+                await wait(id, () => !q('.trial-controls button').disabled);
+                const result = q('.trial-result');
+                if (result.dataset.state !== 'ok') throw Error(id + ': ' + result.textContent);
+                const json = JSON.parse(result.querySelector('pre').textContent);
+                const view = result.querySelector('.trial-view');
+                if (view) {
+                  view.click();
+                  await wait(id + ' 绘图', () => q('.trial-canvas canvas'));
+                  const canvas = q('.trial-canvas canvas');
+                  const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+                  if (!pixels.some((p, i) => i % 4 === 3 && p)) throw Error(id + ' 空画布');
+                  if (id === 'wind-profile-chart') {
+                    document.querySelectorAll('.trial-profile input')[1].click();
+                    if (!canvas.parentNode.nextElementSibling.textContent.includes('正北')) throw Error('风向');
+                  }
+                  canvas.closest('dialog').close();
+                }
+                result.closest('dialog').close();
+                await wait(id + ' 关闭', () => !q('.registry-dialog'));
+                return {json, chart: Boolean(view)};
+              };
+              const trials = {};
+              for (const card of document.querySelectorAll('.component-card')) {
+                trials[card.querySelector('.component-id').textContent] = await trial(card);
+              }
+              const spatial = [...document.querySelectorAll('.component-card')].find(c => c.textContent.includes('spatial-fusion-gis-chart'));
+              spatial.click();
+              q('.trial-controls button').click();
+              await wait('切变试跑', () => q('.trial-view'));
+              q('.trial-view').click();
+              await wait('相邻层峰值', () => q('.registry-dialog footer a[href*="studio"]'));
+              q('.registry-dialog footer a[href*="studio"]').click();
+              await wait('预填峰值层对', () => item('compile') && !item('compile').disabled);
+              const prompt = item('prompt').value;
+              const day = item('dataset').selectedOptions[0].textContent;
+              location.hash = '#/datasets';
+              await wait('数据管理', () => button('导入数据'));
+              button('导入数据').click();
+              const picker = q('.wizard input[type=file]');
+              const transfer = new DataTransfer();
+              const sample = {kind:'scan', azimuths:[90,180,270,0], gates:[300,450],
+                              metrics:{wind:[[-2,1],[0,1],[999,-5],[1,3]]}};
+              transfer.items.add(new File([JSON.stringify(sample)], '新扫描.json', {type:'application/json'}));
+              picker.files = transfer.files;
+              button('上传并预览').click();
+              await wait('预览扫描', () => q('.wizard').textContent.includes('已识别 PPI 扫描'));
+              button('导入').click();
+              await wait('写入扫描', () => !q('.wizard') && document.body.textContent.includes('新扫描'));
+              location.hash = '#/components';
+              await wait('返回组件库', () => q('.component-card'));
+              const ppi = [...document.querySelectorAll('.component-card')].find(c => c.textContent.includes('ppi-scan-chart'));
+              const uploaded = await trial(ppi, '新扫描');
+              return {trials, uploaded, prompt, day};
+            """),
+        ]
+        config = {"chrome": ui.CHROME, "port": ui.free_port(), "origin": server.base,
+                  "cookie": server.token, "mobile": {"width": 320, "height": 680}, "steps": steps}
+        run = subprocess.run([ui.NODE, ui.RUNNER, json.dumps(config)], capture_output=True, timeout=120)
+        self.assertTrue(run.stdout, run.stderr.decode("utf-8", "replace"))
+        report = json.loads(run.stdout)
+        self.assertTrue(report["ok"], json.dumps(report, ensure_ascii=False, indent=2))
+        data = report["results"][-1]["value"]
+        self.assertIn("2132–2146 米矢量风切变", data["prompt"])
+        self.assertIn("2026-09-02", data["day"])
+        self.assertEqual(len(data["trials"]), 16)
+        self.assertEqual(sum(r["chart"] for r in data["trials"].values()), 6)
+        self.assertEqual(data["trials"]["spatial-fusion-gis-chart"]["json"]["points"], 14890)
+        self.assertTrue(data["trials"]["satellite-open-fusion-engine"]["json"]["synthetic"])
+        self.assertEqual(data["uploaded"]["json"]["points"], 7)
+
     def test_saved_metric_rebinds_without_changing_the_original(self):
         server = Server()
         self.addCleanup(server.stop)

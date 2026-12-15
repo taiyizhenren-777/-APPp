@@ -1,11 +1,30 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { analyze, verifyPhysics } from "../app/web/js/studio-engine.js";
+import { analyze, vectorShearGrid, verifyPhysics } from "../app/web/js/studio-engine.js";
 import { exportHtml } from "../app/web/js/studio-export.js";
-import { drawProfile, isValid } from "../app/web/js/charts/core.js";
+import { drawBarbGlyph, drawProfile, isValid, scanCoordinates } from "../app/web/js/charts/core.js";
 
 const load = day => JSON.parse(fs.readFileSync(new URL("../app/seed/dbs_2026-09-0" + day + ".json", import.meta.url)));
 const day = load(2);
+const scan = JSON.parse(fs.readFileSync(new URL("../app/seed/ppi_0.92.json", import.meta.url)));
+const lookup = scanCoordinates(scan.azimuths, scan.gates);
+assert.equal(lookup.bearings, 83);
+scan.azimuths.forEach(angle => assert.equal(lookup.ray(angle), scan.azimuths.lastIndexOf(angle)));
+scan.gates.forEach((gate, i) => assert.equal(lookup.gate(gate), i));
+assert.equal(lookup.ray(359.9), 83);
+assert.equal(lookup.ray(0.1), 0);
+assert.equal(lookup.gate(298), -1);
+assert.equal(lookup.gate(34501), -1);
+const partial = scanCoordinates([350, 355, 0, 5, 10], [300, 450, 750]);
+assert.equal(partial.ray(-4), 1);
+assert.equal(partial.ray(180), -1);
+assert.equal(partial.gate(450), 1);
+const grid = vectorShearGrid(day.metrics.wind, day.metrics.dir, day.heights);
+assert.equal(grid.flat().filter(Number.isFinite).length, 14890);
+const peak = grid[day.times.indexOf("2026-09-02 08:50:00")][day.heights.indexOf(2132)];
+assert.ok(Math.abs(peak - 0.08713841991091957) < 1e-12);
+assert.equal(grid.length, 144);
+assert.equal(grid[0].length, 293);
 // The vertical preview for 12:40 must start a new stroke above 195 missing layers.
 const row = day.metrics.wind[76];
 const strokes = [];
@@ -20,6 +39,29 @@ const layers = row.flatMap((v, i) => isValid(v) ? [i] : []);
 assert.equal(layers[layers.indexOf(89) + 1], 285);
 assert.deepEqual(strokes, layers.map((h, i) => i && h === layers[i - 1] + 1 ? "line" : "move"));
 assert.equal(dots.length, layers.length);
+// The direction profile must break at north, and a single valid layer belongs at mid-height.
+strokes.length = 0;
+dots.length = 0;
+const profile = { style: {}, getContext: () => context };
+drawProfile(profile, { heights: [10, 20, 30], values: [359, 3, 7], direction: true, fit: true });
+assert.deepEqual(strokes, ["move", "move", "line"]);
+dots.length = 0;
+drawProfile(profile, { heights: [10, 20, 30], values: [1, null, null], height: 300, fit: true });
+assert.equal(dots[0][1], 145);
+// A northerly wind has the feathers on the north end. 5/10/50 kt map to half/full/flag.
+function glyph(knots, from) {
+  const path = [];
+  drawBarbGlyph(new Proxy({}, { get: (_, name) => (...xy) => path.push([name, ...xy]) }),
+    0, 0, knots * 1852 / 3600, from);
+  return path;
+}
+const half = glyph(5, 0), whole = glyph(10, 0);
+assert.equal(whole[2][2], -7);
+assert.equal(glyph(10, 90)[2][1], 7);
+assert.ok(whole[6][1] > half[6][1]);
+assert.equal(glyph(65, 315).filter(p => p[0] === "fill").length, 1);
+assert.equal(glyph(65, 315).filter(p => p[0] === "stroke").length, 3);
+assert.equal(glyph(0, 0)[1][0], "arc");
 const base = {
   title: "风廓线复盘", metric: "vector_shear", lower_m: 127, upper_m: 142,
   threshold: 0.020, min_samples: 1, start_time: "", end_time: "",
