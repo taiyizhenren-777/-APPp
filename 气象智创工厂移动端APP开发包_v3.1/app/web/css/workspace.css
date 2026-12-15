@@ -132,9 +132,12 @@ button, textarea, select, input { font-family: inherit; }
     background: #091525fa; border-top: 1px solid var(--line); height: calc(64px + env(safe-area-inset-bottom));
     backdrop-filter: blur(22px);
   }
-  .bottom-nav .bottom-btn { font-size: 11px; color: var(--muted); letter-spacing: .03em; }
+  .bottom-nav .bottom-btn {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 4px; padding: 3px 1px; font-size: 11px; line-height: 1.3;
+    color: var(--muted); letter-spacing: .03em; white-space: nowrap;
+  }
   .bottom-nav .bottom-btn.active { color: var(--accent); }
-  .bottom-nav .bottom-btn span { font-size: 18px; }
   .page-title { font-size: 22px; }
 }
 @media (max-width:550px) {
@@ -320,7 +323,6 @@ button, textarea, select, input { font-family: inherit; }
   .wizard > * { min-width: 0; }
   .cockpit .kpi:last-child { grid-column: 1 / -1; }
 }
-
 
 .bottom-btn svg {
   width: 22px; height: 22px; stroke: currentColor; stroke-width: 1.8;

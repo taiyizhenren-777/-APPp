@@ -408,18 +408,23 @@ function drawXAxis(g, frame, timeline, y) {
   const { plot, xs } = frame;
   g.appendChild(sv("line", { class: "st-axis", x1: plot.l, x2: plot.l + plot.w, y1: y, y2: y }));
   if (timeline.ok) {
-    const spanH = (timeline.t1 - timeline.t0) / 3600000;
-    const maxLabels = Math.max(2, Math.floor(plot.w / 58));
-    const step = [1, 2, 3, 4, 6, 12, 24].find((s) => spanH / s <= maxLabels) || 24;
-    const hour = 3600000;
     const span = timeline.t1 - timeline.t0;
+    const minute = 60000, day = 1440;
+    const maxLabels = Math.max(2, Math.floor(plot.w / (span > day * minute ? 84 : 58)));
+    const minStep = span / minute / maxLabels;
+    const step = [1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 720, day].find(n => n >= minStep)
+      || day * Math.ceil(minStep / day);
+    // Long or sparsely sampled imports must not create a DOM tick per elapsed hour.
+    const tick = (step < 60 || step >= day ? step : 60) * minute;
     const xOf = (t) => plot.l + ((t - timeline.t0) / span) * plot.w;
-    for (let t = Math.ceil(timeline.t0 / hour) * hour; t <= timeline.t1 + 1; t += hour) {
-      const hrs = Math.round(t / hour);
-      const major = hrs % step === 0;
+    for (let t = Math.ceil(timeline.t0 / tick) * tick; t <= timeline.t1 + 1; t += tick) {
+      const major = t % (step * minute) === 0;
+      const date = new Date(t).toISOString();
+      const label = step >= day ? date.slice(span >= 365 * day * minute ? 0 : 5, 10)
+        : span > day * minute && t % (day * minute) === 0 ? date.slice(5, 10) : stampLabel(t);
       const x = xOf(t);
       g.appendChild(sv("line", { class: major ? "st-tick" : "st-tick minor", x1: x, x2: x, y1: y, y2: y + (major ? 5 : 3) }));
-      if (major) g.appendChild(sv("text", { class: "st-tick-label", x, y: y + 16, "text-anchor": "middle", text: stampLabel(t) }));
+      if (major) g.appendChild(sv("text", { class: "st-tick-label", x, y: y + 16, "text-anchor": "middle", text: label }));
     }
   } else {
     const every = Math.max(1, Math.ceil(timeline.n / Math.max(2, Math.floor(plot.w / 58))));
@@ -1413,8 +1418,8 @@ export default {
       const thr = Number(spec.threshold);
       const values = samples.map((smp) => (isNum(smp.value) ? smp.value : null));
       const finite = values.filter(isNum);
-      let vmin = finite.length ? Math.min(...finite) : 0;
-      let vmax = finite.length ? Math.max(...finite) : 1;
+      let vmin = finite.length ? finite.reduce((a, b) => Math.min(a, b)) : 0;
+      let vmax = finite.length ? finite.reduce((a, b) => Math.max(a, b)) : 1;
       if (isNum(thr)) { vmin = Math.min(vmin, thr); vmax = Math.max(vmax, thr); }
       vmin = Math.min(0, vmin);
       const scale = niceTicks(vmin, vmax + (vmax - vmin) * 0.06, narrow ? 4 : 5);
@@ -1554,7 +1559,7 @@ export default {
       });
       const { svg, plot, xs } = frame;
       const all = series.flat().map((p) => p.wind).filter(isNum);
-      const scale = niceTicks(0, all.length ? Math.max(...all) * 1.05 : 1, 3);
+      const scale = niceTicks(0, all.length ? all.reduce((a, b) => Math.max(a, b)) * 1.05 : 1, 3);
       const yOf = (v) => plot.t + plot.h - ((v - scale.lo) / (scale.hi - scale.lo || 1)) * plot.h;
 
       const g = sv("g");
@@ -1901,7 +1906,7 @@ export default {
       const m = { l: 44, r: 12, t: 10, b: 28 };
       const pw = width - m.l - m.r;
       const ph = height - m.t - m.b;
-      const xs = niceTicks(0, vals.length ? Math.max(...vals) * 1.05 : 1, 4);
+      const xs = niceTicks(0, vals.length ? vals.reduce((a, b) => Math.max(a, b)) * 1.05 : 1, 4);
       const ys = niceTicks(0, hMax, 4);
       const xOf = (v) => m.l + ((v - xs.lo) / (xs.hi - xs.lo || 1)) * pw;
       const yOf = (v) => m.t + ph - ((v - ys.lo) / (ys.hi - ys.lo || 1)) * ph;
@@ -2069,34 +2074,36 @@ export default {
       } else {
         renderCode(typeof src === "string" ? src : JSON.stringify(src, null, 2), "studio-source", "复制源码");
       }
-      const extra = {};
-      for (const [k, v] of Object.entries(res || {})) {
-        if (!["spec", "source", "checks", "changes"].includes(k)) extra[k] = v;
-      }
-      if (Object.keys(extra).length) {
-        R.tabPanel.appendChild(h("h4", { class: "st-h4", text: "其他返回字段" }));
-        renderCode(JSON.stringify(extra, null, 2), "studio-compile-extra", null);
-      }
     }
 
     function renderCode(text, testid, copyLabel) {
-      const pre = h("pre", { class: "st-code", "data-testid": testid }, [h("code", { text })]);
-      if (copyLabel) {
-        R.tabPanel.appendChild(h("div", { class: "st-code-tools" }, [
-          h("button", {
-            type: "button",
-            class: "btn sm",
-            onclick: async () => {
-              try {
-                await navigator.clipboard.writeText(text);
-                toast("已复制", "ok", 1400);
-              } catch (err) {
-                toast("浏览器不允许复制，请手动选择文本", "error");
-              }
-            },
-          }, copyLabel),
-        ]));
+      // Only decorate the small expression/module grammar. Never inject model output as HTML.
+      const code = h("code");
+      const token = /"(?:[^"\\]|\\.)*"|\b(?:import|from|export|function|const|return|true|false|null)\b|\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/g;
+      let offset = 0;
+      for (const match of text.matchAll(token)) {
+        const value = match[0];
+        const kind = value[0] === '"' ? "string" : /^\d/.test(value) ? "number" : "keyword";
+        code.append(text.slice(offset, match.index), h("span", { class: "st-" + kind, text: value }));
+        offset = match.index + value.length;
       }
+      code.append(text.slice(offset));
+      const pre = h("pre", { class: "st-code", "data-testid": testid, tabindex: 0 }, [code]);
+      R.tabPanel.appendChild(h("div", { class: "st-code-tools" }, [
+        h("span", { text: testid === "studio-source" ? "JavaScript · ES 模块" : "JSON · 当前参数" }),
+        h("button", {
+          type: "button",
+          class: "btn sm",
+          onclick: async () => {
+            try {
+              await navigator.clipboard.writeText(text);
+              toast("已复制", "ok", 1400);
+            } catch (err) {
+              toast("浏览器不允许复制，请手动选择文本", "error");
+            }
+          },
+        }, copyLabel),
+      ]));
       R.tabPanel.appendChild(pre);
     }
 

@@ -136,7 +136,12 @@ body:has(.studio) .toast { pointer-events: none; left: auto; right: 14px; top: 6
 .st-check-badge,.method-row strong { color: var(--st-aqua); }
 .st-check.is-failed .st-check-badge,.st-error,.st-fatal { color: #ffb7a4; }
 .st-error,.st-fatal { background: #37241f; border: 1px solid #8f5141; padding: 12px; border-radius: 4px; }
-.st-code,.st-raw { max-height: 380px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; background: #09131a; color: #d5e8df; font: 12px/1.65 var(--st-mono); }
+.st-code,.st-raw { max-height: 440px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; background: #061120; color: #e0eefb; font: 14px/1.6 var(--st-mono); border-radius: 10px; }
+.st-code code { font: inherit; }
+.st-code .st-number { color: #ffcc85; }
+.st-code .st-string { color: #8debd4; }
+.st-code .st-keyword { color: #bfa8ff; }
+.st-code-tools { justify-content: space-between; margin-top: 12px; color: var(--st-sub); font-size: 13px; }
 .st-sr { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .studio-methods summary { cursor: pointer; font-weight: 650; }
 .studio-methods p,.method-row span { color: var(--st-sub); line-height: 1.6; }

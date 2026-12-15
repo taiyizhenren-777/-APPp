@@ -114,7 +114,15 @@ class StudioUiTest(unittest.TestCase):
               await document.fonts.ready;
               await wait('等待启动画面和保存提示收起', () => !document.querySelector('#launchScreen, #toast.show'));
               await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-              return {...summary(), hash: location.hash, viewport: document.documentElement.clientWidth,
+              const tabs = [...document.querySelectorAll('#bottomNav button')];
+              const navFits = tabs.length === 5 && tabs.every(tab => {
+                const icon = tab.querySelector('svg').getBoundingClientRect();
+                const text = document.createRange();
+                text.selectNodeContents(tab.lastChild);
+                const label = text.getBoundingClientRect();
+                return icon.bottom <= label.top + 1 && label.height < 20 && tab.scrollWidth <= tab.clientWidth;
+              });
+              return {...summary(), navFits, hash: location.hash, viewport: document.documentElement.clientWidth,
                       content: document.documentElement.scrollWidth};
             """),
         ]
@@ -132,6 +140,7 @@ class StudioUiTest(unittest.TestCase):
         self.assertEqual(revised["datasetId"], first["datasetId"])
         self.assertEqual({key: saved[key] for key in revised}, revised)
         self.assertRegex(saved["hash"], r"^#/studio\?app=.+")
+        self.assertTrue(saved["navFits"], "底栏图标应位于单行标签上方")
         self.assertEqual(saved["viewport"], 390)
         self.assertEqual(saved["content"], saved["viewport"], "重开已保存的应用后出现水平溢出")
 
