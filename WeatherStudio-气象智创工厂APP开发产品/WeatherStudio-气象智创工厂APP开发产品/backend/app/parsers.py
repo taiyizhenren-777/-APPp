@@ -112,10 +112,19 @@ def _json_rows(obj):
 
 
 def parse_height(text: str) -> float:
-    match = re.search(r"-?\d+(?:\.\d+)?", str(text))
+    # In ws-127m the hyphen delimits the field name. A leading minus still means
+    # a negative height and must be rejected like long-table and JSON inputs.
+    header = re.sub(r"(?<=[A-Za-z\u4e00-\u9fff])-(?=\d)", "_", str(text).replace("−", "-"))
+    match = re.search(r"(-?\d+(?:\.\d+)?)\s*(km|cm|mm|ft|公里|千米|厘米|毫米|英尺)?", header, re.I)
     if not match:
         raise ParseError("无法从表头识别高度：%r" % text)
-    return float(match.group())
+    if match[2]:
+        raise ParseError("宽表里的高度需以米为单位：%s" % text)
+    return _profile_height(match[1])
+
+
+def _direction_header(header):
+    return bool(re.search(r"风向|(?<![a-z])(?:wd|dir|(?:wind[_ -]?)?direction)(?![a-z])", header, re.I))
 
 
 def looks_like_time(text) -> bool:
@@ -201,8 +210,14 @@ def suggest(headers, rows):
             heights.append(parse_height(headers[index]))
     except ParseError:
         heights = []
-    if heights and len(heights) == len(headers) - 1 and len(heights) >= 2:
-        return {"kind": "dbs_wide", "mapping": {"time_col": headers[time_col], "metric": "wind"}}
+    # A lone numeric suffix such as PM2.5 is not enough to infer a wind profile.
+    if heights and len(heights) == len(headers) - 1 and (len(heights) >= 2 or
+            re.fullmatch(r"(?:ws[_-]?|风速)?\d+(?:\.\d+)?\s*(?:m|米)?", lowered[1 - time_col])):
+        directions = [h for i, h in enumerate(headers) if i != time_col and _direction_header(h)]
+        return {"kind": "dbs_wide", "mapping": {
+            "time_col": headers[time_col],
+            "metric": "dir" if len(directions) == len(heights) else "wind",
+        }}
 
     return {"kind": "series", "mapping": {
         "time_col": headers[time_col],
@@ -259,51 +274,57 @@ def preview_file(path: str) -> dict:
     }
 
 
-def _metric_matrix(rows, time_idx, height_indices):
-    times = []
-    matrix = []
-    for row in rows:
-        time_value = row[time_idx] if time_idx < len(row) else ""
-        times.append(P.parse_time(time_value))
-        matrix.append([P.to_number(row[i]) if i < len(row) else 999.0 for i in height_indices])
-    return times, matrix
-
-
 def parse_dbs_wide(rows, mapping):
     headers = rows[0]
-    data = rows[1:]
     time_idx = col_index(headers, mapping.get("time_col", 0), "时间")
-    height_indices = [i for i in range(len(headers)) if i != time_idx]
-    if not height_indices:
-        raise ParseError("没有可用于高度层的列")
-    heights = []
-    for index in height_indices:
-        heights.append(parse_height(headers[index]))
-    order = sorted(range(len(heights)), key=lambda k: heights[k])
-    heights = [heights[k] for k in order]
-    height_indices = [height_indices[k] for k in order]
-
-    times, matrix = _metric_matrix(data, time_idx, height_indices)
-    if len(times) != len(matrix):
-        raise ParseError("时间列与数据行数不一致")
-    # 按时间升序（时间可解析时）
-    pairs = list(zip(times, matrix))
-    pairs.sort(key=lambda item: P.time_key(item[0]))
-    times = [item[0] for item in pairs]
-    matrix = [item[1] for item in pairs]
     metric = str(mapping.get("metric") or "wind")
+    # Pair ws-127m / wd-127m by height, independently of the column order.
+    columns = {}
+    for i, header in enumerate(headers):
+        if i == time_idx:
+            continue
+        name = "dir" if metric == "wind" and _direction_header(header) else metric
+        if name == "wind" and re.search(r"km/h|kmh|kph|kt\b|knot|公里[每/]小时|节|mph", header, re.I):
+            raise ParseError(f"{header} 的风速请先转换为 m/s")
+        if name == "dir" and re.search(r"rad|弧度", header, re.I):
+            raise ParseError(f"{header} 的风向请先转换为度")
+        z = parse_height(header)
+        group = columns.setdefault(name, {})
+        if z in group:
+            raise ParseError(f"宽表中 {name} 在 {z:g} 米有重复列，请先去重")
+        group[z] = i
+    if not columns or metric not in columns:
+        raise ParseError("没有可用于该指标的高度列")
+    heights = sorted(columns[metric])
+    if len(columns) > 1 and set(columns["dir"]) != set(heights):
+        raise ParseError("风速和风向列的高度不一致。请按高度配对，缺测值留空。")
+    samples = {}
+    for i, row in enumerate(rows[1:], 2):
+        stamp = _profile_time(row[time_idx] if time_idx < len(row) else "")
+        if stamp in samples:
+            raise ParseError(f"第 {i} 行重复观测 {stamp}，请先去重")
+        samples[stamp] = row
+    if not samples:
+        raise ParseError("没有解析出有效的数据行")
+    times = sorted(samples)
+    metrics = {}
+    for name, group in columns.items():
+        order = [group[z] for z in heights]
+        metrics[name] = [[P.to_number(row[i]) if i < len(row) else 999.0 for i in order]
+                         for row in (samples[t] for t in times)]
     payload = {
         "schema": 1,
         "kind": "dbs",
         "layout": "wide",
         "times": times,
         "heights": heights,
-        "metrics": {metric: matrix},
+        "metrics": metrics,
         "series": {},
         "obtainRates": [],
         "meta": {"synthetic": False, "source": "import", "metric": metric},
     }
     payload["stats"] = P.compute_stats(payload)
+    payload["step_sec"] = payload["stats"]["step_sec"]
     return payload
 
 

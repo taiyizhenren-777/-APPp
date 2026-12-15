@@ -24,7 +24,7 @@ TITLES = {"vector_shear": "风切变事件复盘", "wind_speed": "风速超阈�
 FORMULA_FIELDS = {"formula_label": "指标名称", "formula_unit": "指标单位",
                   "formula": "计算公式", "expression": "计算表达式"}
 NUMBER = r"(?<![\d.])(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
-HEIGHT_UNIT = r"(?:米(?!\s*[/／每秒])|m(?![a-zA-Z/]))"
+HEIGHT_UNIT = r"(?:米(?!\s*[/／每秒^²³])|m(?![a-zA-Z0-9/^*]))"
 PAIR = re.compile(
     rf"({NUMBER})\s*(?:{HEIGHT_UNIT})?\s*(?:[-~～至到→和与、]|以及)\s*"
     rf"({NUMBER})\s*{HEIGHT_UNIT}", re.I)
@@ -32,16 +32,23 @@ HEIGHT = re.compile(rf"({NUMBER})\s*{HEIGHT_UNIT}", re.I)
 CLOCK = r"(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])"
 TIME_RANGE = re.compile(rf"{CLOCK}\s*(?:[-~～到至—]|和)\s*{CLOCK}")
 THRESHOLD_UNIT = r"(?:s\s*(?:\^?\s*[-−]\s*1)|1\s*/\s*s|/\s*s|每秒|m\s*/\s*s|米\s*[/每]\s*秒|km\s*/\s*h|公里\s*[/每]\s*小时)"
+CHANGE_TO = r"(?:提高|提升|上升|降低|下降|调高|调低|上调|下调|调整|修改|切换|改|换|调|降|升|变|设)(?:为|成|到|至)"
+THRESHOLD_LABEL = r"(?:阈值|门槛|门限|警戒值)"
 THRESHOLD = re.compile(
-    rf"(?:阈值|门槛|门限|警戒值|达到(?:或超过)?|大于(?:或|并)?等于|不低于|至少为|>=|≥|超阈值?)"
-    rf"\s*(?:从\s*-?{NUMBER}\s*)?(?:提高|提升|上升|降低|下降|调高|调低|调整|改|设|调|降|升|切换)?"
+    rf"(?:{THRESHOLD_LABEL}|达到(?:或超过)?|大于(?:或|并)?等于|不低于|至少为|>=|≥|超阈值?)"
+    rf"\s*(?:{CHANGE_TO}|提高|提升|上升|降低|下降|调高|调低|调整|改|设|调|降|升|切换)?"
     rf"\s*(?:为|成|到|至|是|取|=|:)?\s*(-?{NUMBER})\s*({THRESHOLD_UNIT})?", re.I)
 VALUE_WITH_UNIT = re.compile(rf"(-?{NUMBER})\s*({THRESHOLD_UNIT})(?![a-z0-9])", re.I)
+COUNT = r"(?:\d+|[一二两三四五六七八九十]+)"
+POINT = r"(?:个\s*)?(?:连续)?(?:采样点|样本点?|时次|观测点|点|帧)"
+POINT_LABEL = r"(?:连续|最少|至少)(?:连续)?(?:采样点数|点数|样本数|时次数|帧数)"
 MIN_POINTS = re.compile(
-    r"(?:至少|最少|连续|持续|保留|不少于)(?:连续|持续|点数|样本数|不少于|至少)?\s*(?:为|改为)?\s*"
-    r"(\d+|[一二两三四五六七八九十]+)\s*(?:个\s*)?(?:采样点|样本点?|时次|观测点|点|帧)")
-DURATION = re.compile(r"(?:连续|最少|至少|持续|不少于)(?:持续|连续|至少|最少|不少于)?\s*"
-                      r"(半|\d+(?:\.\d+)?|[一二两三四五六七八九十]+)\s*(?:个)?(分钟|小时)")
+    rf"(?:至少|最少|连续|持续|保留|不少于)(?:连续|持续|点数|样本数|不少于|至少)?\s*(?:为|{CHANGE_TO})?\s*"
+    rf"({COUNT})\s*{POINT}")
+NAMED_POINTS = re.compile(rf"{POINT_LABEL}\s*(?:为|:|=|{CHANGE_TO})?\s*({COUNT})")
+TIME_AMOUNT = r"(?:半|\d+(?:\.\d+)?|[一二两三四五六七八九十]+)"
+DURATION = re.compile(rf"(?:连续|最少|至少|持续|不少于)(?:持续|连续|至少|最少|不少于)?(?:时间|时长)?\s*"
+                      rf"(?:为|{CHANGE_TO})?\s*({TIME_AMOUNT})\s*(?:个)?(分钟|小时)")
 DELTA = re.compile(rf"阈值\s*(?:再)?(增加|减小|减少|提高|降低|调高|调低|上调|下调)"
                    rf"(?!至|到|为)\s*({NUMBER})\s*(%|{THRESHOLD_UNIT})?", re.I)
 EXAMPLE = "例如“分析 127–142 米风切变，阈值 0.020 s⁻¹”或“分析 127 米风速，阈值 8 m/s”。"
@@ -247,7 +254,7 @@ def _formula_bindings(text, previous, metric_text):
     return fields
 
 
-def _normalize_request(prompt):
+def _normalize_request(prompt, previous=None):
     text = unicodedata.normalize("NFKC", prompt).replace("–", "-").replace("—", "-").replace("−", "-")
     text = re.sub(r"(\d+(?:\.\d+)?)\s*×\s*10\s*\^?\s*([+-]\d+)", r"\1e\2", text)
     # The UI displays instrument timestamps with seconds. A minute-resolution rule can
@@ -263,14 +270,27 @@ def _normalize_request(prompt):
             hour += 12
         return _clock(hour, 30 if minute == "半" else int((minute or "0").rstrip("分")))
     text = re.sub(ZH_TIME + r"(?=\s*(?:开始|起|以后|之后|以前|之前|结束|为止))", single, text)
-    # Remove only an explicitly replaced old value, preserving unrelated parameters.
-    for pattern in (TIME_RANGE.pattern, PAIR.pattern, HEIGHT.pattern, rf"-?{NUMBER}\s*{THRESHOLD_UNIT}"):
-        text = re.sub(rf"从\s*(?:{pattern})\s*(?=(?:修改|调整|改|调|换)(?:为|成|到|至))", "", text, flags=re.I)
+    # Remove the old operand of an explicit A → B edit before extracting quantities.
+    # The action and the type of B distinguish a replacement from “提高 10%”.
+    for pattern in (TIME_RANGE.pattern, PAIR.pattern, HEIGHT.pattern, rf"{COUNT}\s*{POINT}",
+                    rf"{TIME_AMOUNT}\s*个?(?:分钟|小时)"):
+        text = re.sub(rf"(?:(?:从|由)\s*)?(?:{pattern})\s*(?={CHANGE_TO}\s*(?:{pattern}))", "", text, flags=re.I)
+    text = re.sub(rf"({POINT_LABEL})\s*[从由]?\s*{COUNT}\s*(?:{POINT})?\s*(?={CHANGE_TO}\s*{COUNT})", r"\1", text)
+    old_unit = rf"(?:{THRESHOLD_UNIT}|[A-Za-z%°][A-Za-z0-9%°·/^*-]*)"
+    old = rf"(?:从|由|原来是|原为|为|是|:|=)?\s*-?{NUMBER}\s*(?:{old_unit})?\s*(?:,\s*)?(?:现在)?{CHANGE_TO}\s*"
+    text = re.sub(rf"{THRESHOLD_LABEL}\s*{old}(?=-?{NUMBER})", "阈值 ", text, flags=re.I)
+    if previous:
+        # A bare edit must occupy its own clause, so a change of height or
+        # continuous sample count cannot take the place of the threshold.
+        unit = re.escape(_unit_key(previous.get("formula_unit", "")))
+        units = rf"(?:{THRESHOLD_UNIT}|{unit})" if unit else THRESHOLD_UNIT
+        end = rf"(?=-?{NUMBER}\s*(?:{units})?\s*(?:$|[,;。?]|呢|试试))"
+        text = re.sub(rf"(^|[,;。])\s*(?:把|将)?\s*{old}{end}", r"\1阈值 ", text, flags=re.I)
     return text
 
 
 def _prompt_bindings(prompt, previous, step_seconds):
-    text = _normalize_request(prompt)
+    text = _normalize_request(prompt, previous)
     if re.search(r"(?:忽略|跳过|跨越|填补|插值).{0,5}缺测|缺测.{0,6}(?:连续|不断|继续)", text):
         raise CompileError("missing_rule", "复盘时缺测会中断连续事件，无法跨缺测计数。")
     if re.search(r"(?:不长于|不要长于|最多|不多于|至多|短于|不超过)\s*(?:连续|持续)?\s*\d+\s*(?:个|分|小时|点|时次)", text):
@@ -296,7 +316,7 @@ def _prompt_bindings(prompt, previous, step_seconds):
     prior_custom = (previous or {}).get("metric") == "formula"
     # Referring to an existing named quantity is not a request to redefine it.
     intent = text.replace(unicodedata.normalize("NFKC", previous["formula_label"]), "") if prior_custom else text
-    targets = re.findall(r"(?:切换|换|改)(?:成|为|到|看)\s*([^,;。]+)", text)
+    targets = re.findall(r"(?:切换|换|改)(?:成|为|到|看)\s*([^,;。]+)", intent)
     target = next((part for part in reversed(targets) if re.search("切变|风矢量差|风速|风力|动压|动能", part)), "")
     metric_text = target or intent
     fields = _formula_bindings(text, previous, metric_text)
@@ -340,7 +360,9 @@ def _prompt_bindings(prompt, previous, step_seconds):
             else:
                 raise CompileError("ambiguous_time", "请给出开始与结束时刻，例如 03:50–04:40。")
 
-    multiple = MIN_POINTS.search(text)
+    multiple = MIN_POINTS.search(text) or NAMED_POINTS.search(text)
+    if not multiple and previous:
+        multiple = re.fullmatch(rf"\s*(?:只)?(?:{CHANGE_TO})?\s*({COUNT})\s*{POINT}[。?]?\s*", text)
     if multiple:
         fields["min_samples"] = _count(multiple.group(1))
     duration = DURATION.search(text)
@@ -353,8 +375,11 @@ def _prompt_bindings(prompt, previous, step_seconds):
         fields["min_samples"] = math.ceil(magnitude * (3600 if unit == "小时" else 60) / step_seconds) + 1
     threshold = THRESHOLD.search(text) or VALUE_WITH_UNIT.search(text)
     if not threshold and previous:
-        threshold = re.fullmatch(rf"\s*(?:把它|那|再)?(?:改[成为到]|换[成为]|调[至到])?\s*"
-                                 rf"(-?{NUMBER})\s*({THRESHOLD_UNIT})?\s*(?:呢|试试)?[。?？]?\s*", text, re.I)
+        units = THRESHOLD_UNIT
+        if previous.get("formula_unit"):
+            units = rf"(?:{units}|{re.escape(_unit_key(previous['formula_unit']))})"
+        threshold = re.fullmatch(rf"\s*(?:把它|那|再)?(?:{CHANGE_TO})?\s*"
+                                 rf"(-?{NUMBER})\s*({units})?\s*(?:呢|试试)?[。?？]?\s*", text, re.I)
     delta = DELTA.search(text)
     if delta:
         new_formula = fields.get("metric") == "formula" and fields.get("formula") != (previous or {}).get("formula")

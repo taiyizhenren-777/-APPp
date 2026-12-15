@@ -2,6 +2,7 @@ import os
 import sys
 import time
 import unittest
+from datetime import datetime, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -21,11 +22,11 @@ class PerformanceTest(unittest.TestCase):
 
     def test_import_10k_rows_under_10s(self):
         lines = ["time,100,150,200"]
+        start = datetime(2026, 9, 2)
         for index in range(10000):
-            minute = index % 60
-            hour = (index // 60) % 24
-            lines.append("2026-09-02 %02d:%02d:00,%.1f,%.1f,%.1f" % (
-                hour, minute, 5 + (index % 50) * 0.1, 6 + (index % 40) * 0.1, 7 + (index % 30) * 0.1))
+            stamp = start + timedelta(minutes=index)
+            lines.append("%s,%.1f,%.1f,%.1f" % (
+                stamp, 5 + (index % 50) * 0.1, 6 + (index % 40) * 0.1, 7 + (index % 30) * 0.1))
         content = ("\n".join(lines) + "\n").encode("utf-8")
         started = time.time()
         status, payload = self.server.post_multipart("/api/datasets/preview", "big.csv", content)

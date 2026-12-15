@@ -1,4 +1,4 @@
-const CACHE = "weather-studio-3.3.0-r7";
+const CACHE = "weather-studio-3.3.0-r8";
 const ASSETS = [
   "/",
   "/css/app.css",

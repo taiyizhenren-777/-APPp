@@ -66,6 +66,48 @@ class FinalsCompilerTest(unittest.TestCase):
         self.assertEqual(self.compile("阈值改为8.2，从下午 2 点开始", speed),
                          dict(speed, start_time="14:00", threshold=8.2))
 
+    def test_revisions_bind_the_new_value_even_if_old_value_is_repeated(self):
+        initial = self.compile("分析127–142米风切变，阈值0.020 s⁻¹")
+        for prompt in ("把阈值 0.02 改为 0.03", "将阈值 0.02 s⁻¹ 调整为 0.03 s⁻¹",
+                       "把 0.02 s⁻¹ 改为 0.03 s⁻¹", "把0.02改为0.03", "阈值从0.02 s⁻¹升到0.03 s⁻¹",
+                       "门槛由2e-2上调至3e-2", "阈值原来是0.020，现在改为0.030"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.compile(prompt, initial), dict(initial, threshold=.03))
+        change = "把127–142米换成2132–2146米，阈值从0.02 s⁻¹提高至0.03 s⁻¹"
+        self.assertEqual(self.compile(change, initial), dict(initial, lower_m=2132, upper_m=2146, threshold=.03))
+        self.assertEqual(self.compile("只把阈值提高 10%", initial), dict(initial, threshold=.022))
+        with self.assertRaises(studio.CompileError):
+            self.compile("把阈值 0.02 s⁻¹ 改为 0.03 m/s", initial)
+
+    def test_count_and_duration_revisions_take_effect_in_compound_edits(self):
+        initial = self.compile("分析127–142米风切变，阈值0.020 s⁻¹")
+        for edit, expected in (("最少连续点数从1个点改成2个点", 2), ("持续时长改成20分钟", 3),
+                               ("连续时间从十分钟变成二十分钟", 3), ("连续1个点改为2个点", 2),
+                               ("把最少连续点数改成3", 3), ("把连续点数从1改成3", 3)):
+            with self.subTest(edit=edit):
+                self.assertEqual(self.compile("阈值0.03，" + edit, initial), dict(initial, min_samples=expected, threshold=.03))
+        self.assertEqual(self.compile("只改成3个连续采样点", initial), dict(initial, min_samples=3))
+
+    def test_revision_of_non_wind_units(self):
+        pressure = self.compile("分析 127 米动压，空气密度 1.225 kg/m³，阈值 50 Pa")
+        for text in ("高度改为 142 米，阈值从 50 Pa 改为 60 Pa", "高度换成142米，把50 Pa改成60 Pa"):
+            with self.subTest(text=text):
+                self.assertEqual(self.compile(text, pressure), dict(pressure, lower_m=142, threshold=60))
+        self.assertEqual(self.compile("改为 60 Pa", pressure), dict(pressure, threshold=60))
+        with self.assertRaises(studio.CompileError):
+            self.compile("阈值从 50 Pa 改为 60 kPa", pressure)
+        energy = self.compile("分析127米的单位质量动能，阈值30 J/kg")
+        self.assertEqual(self.compile("阈值由30 J/kg调到45 J/kg", energy), dict(energy, threshold=45))
+
+    def test_reference_to_named_formula_is_not_a_switch_to_basic_wind_speed(self):
+        base = self.compile("分析 127 米，公式 1.1 * low，指标名 等效风速，单位 m/s，阈值 10 m/s")
+        for prompt in ("改为看 142 米的等效风速，阈值 10 m/s", "换成 142 米的等效风速"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.compile(prompt, base), dict(base, lower_m=142))
+        changed = self.compile("把等效风速换成142米风速，阈值8 m/s", base)
+        self.assertEqual(changed["metric"], "wind_speed")
+        self.assertNotIn("expression", changed)
+
     def test_unsupported_conditions_do_not_silently_become_all_day(self):
         for extra in ["只看夜间", "03:20:30–04:50:00", "最多连续3个点", "忽略缺测继续累计",
                       "排除北风的时次", "阈值以下也保留", "01:00–02:00 和 12:00–13:00",
@@ -94,6 +136,37 @@ class ProfileImportTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name)
+
+    def test_wide_height_prefix_and_bad_axes(self):
+        csv = self.path / "wide.csv"
+        csv.write_text("time,ws-142m,ws-127m\n2026-09-02 00:00:00,8,6\n", encoding="utf8")
+        suggested = parsers.preview_file(str(csv))["suggested"]
+        self.assertEqual(suggested["kind"], "dbs_wide")
+        profile = parsers.parse_file(str(csv), **suggested)
+        self.assertEqual(profile["heights"], [127, 142])
+        self.assertEqual(profile["metrics"]["wind"], [[6, 8]])
+        for axes in (("-127m", "142m"), ("127m", "wind127m"), ("12m", "12m")):
+            with self.subTest(axes=axes), self.assertRaises(parsers.ParseError):
+                parsers.parse_dbs_wide([["time", *axes], ["2026-09-02 00:00:00", 6, 8]], {})
+
+    def test_wide_direction_alignment_units_and_cadence(self):
+        headers = ["time", "ws-142m", "127米风向(°)", "ws-127m", "WD_142m"]
+        rows = [["2026-09-02 00:30:00", "7", "355", "6", "0"],
+                ["2026-09-02 00:10:00", "0", "0", "5", ""],
+                ["2026-09-02 00:00:00", "6.9", "334.20", "6.6", "334.88"]]
+        suggested = parsers.suggest(headers, rows)
+        data = parsers.parse_dbs_wide([headers] + rows, suggested["mapping"])
+        self.assertEqual(data["heights"], [127, 142])
+        self.assertEqual(data["metrics"]["wind"], [[6.6, 6.9], [5, 0], [6, 7]])
+        self.assertEqual(data["metrics"]["dir"], [[334.20, 334.88], [0, 999], [355, 0]])
+        self.assertEqual(data["step_sec"], 600)
+        case = independent.check(data, 127, 142, .02, "00:00", "23:59", 1)
+        self.assertEqual((case["有效对数"], case["达到阈值点数"], case["连续事件数"]), (3, 3, 2))
+        for bad in (headers[:-1], ["time", "ws-142m(km/h)"], ["time", "142ft"], ["time", "wd-142m(rad)"]):
+            with self.subTest(headers=bad), self.assertRaises(parsers.ParseError):
+                parsers.parse_dbs_wide([bad] + rows, {})
+        with self.assertRaises(parsers.ParseError):
+            parsers.parse_dbs_wide([headers] + rows + [rows[0]], {})
 
     def test_long_direction_and_calm(self):
         file = self.path / "paired.csv"

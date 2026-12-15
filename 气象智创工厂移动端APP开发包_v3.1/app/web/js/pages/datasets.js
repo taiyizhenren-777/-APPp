@@ -464,7 +464,7 @@ export default {
             mappingBox.appendChild(el("div", { class: "field" }, [
               el("label", { text: "说明" }),
               el("div", { class: "small muted",
-                text: "其余列按表头数字识别为高度层，自动排序；999/空值记为缺测。" }),
+                text: "每行一个日期和时刻。用 127m、142m 标注风速，也可用 ws-127m、wd-127m 按高度配对风速和风向。风速用 m/s，风向用度，999 或空值表示缺测。" }),
             ]));
           } else if (ui.kind === "dbs_long") {
             ui.mapping.time_col = ui.mapping.time_col || headers[0];

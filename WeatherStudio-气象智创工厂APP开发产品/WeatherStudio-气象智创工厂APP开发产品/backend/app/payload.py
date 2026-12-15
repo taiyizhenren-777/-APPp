@@ -109,7 +109,9 @@ def infer_step(times) -> int:
     if not diffs:
         return 0
     diffs.sort()
-    return diffs[len(diffs) // 2]
+    # Match the studio engines' lower median. One missed sample must not make
+    # 00:00 → 00:10 → 00:30 look like a regular 20-minute sequence.
+    return diffs[(len(diffs) - 1) // 2]
 
 
 def primary_metric(payload: dict) -> str | None:
